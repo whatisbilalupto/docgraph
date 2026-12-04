@@ -10,6 +10,7 @@ from typing import Optional
 import typer
 
 from docgraph import __version__
+from docgraph.indexer import index_repo
 from docgraph.parser import ParsedMap, ParsedTopic, safe_parse_dita_file
 
 app = typer.Typer(
@@ -70,6 +71,58 @@ def parse(
         return
 
     typer.echo(json.dumps(asdict(parsed), indent=2))
+
+
+@app.command()
+def index(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    full: bool = typer.Option(
+        False,
+        "--full",
+        help="Force a full re-index instead of incremental.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the indexing result as JSON.",
+    ),
+) -> None:
+    """Index a DITA repository into the SQLite knowledge graph."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    result = index_repo(repo_path=repo, db_path=db, full=full)
+
+    if json_output:
+        typer.echo(json.dumps(asdict(result), indent=2))
+        return
+
+    typer.echo(
+        f"Indexed ({result.mode}) repo={result.repo_path} db={result.db_path} "
+        f"in {result.duration_ms:.2f}ms"
+    )
+    typer.echo(
+        f"Files: scanned={result.files_scanned} parsed={len(result.files_parsed)} "
+        f"changed={len(result.changed_files)} neighbors={len(result.neighbor_files)} "
+        f"deleted={len(result.deleted_files)} skipped={len(result.skipped_files)}"
+    )
+    typer.echo(
+        f"Graph: topics={result.topics_count} maps={result.maps_count} edges={result.edges_count}"
+    )
+
+    for err in result.errors:
+        typer.echo(f"WARNING: Skipped '{err.file_path}': {err.error}")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime, timezone
 import json
 import posixpath
 from pathlib import Path
@@ -112,13 +113,27 @@ class GraphStore:
                     metadata_json TEXT DEFAULT '{}'
                 );
 
+                CREATE TABLE IF NOT EXISTS indexed_files (
+                    file_path TEXT PRIMARY KEY,
+                    file_hash TEXT NOT NULL,
+                    doc_kind TEXT NOT NULL DEFAULT '',
+                    last_indexed_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS index_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_topics_file_path ON topics(file_path);
                 CREATE INDEX IF NOT EXISTS idx_topics_prod_ver ON topics(product, version);
+                CREATE INDEX IF NOT EXISTS idx_maps_file_path ON maps(file_path);
                 CREATE INDEX IF NOT EXISTS idx_maps_prod_ver ON maps(product, version);
                 CREATE INDEX IF NOT EXISTS idx_keys_name ON keys(key_name);
                 CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source);
                 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target);
                 CREATE INDEX IF NOT EXISTS idx_edges_type ON edges(edge_type);
+                CREATE INDEX IF NOT EXISTS idx_edges_source_file ON edges(source_file);
                 """
             )
 
@@ -411,13 +426,20 @@ class GraphStore:
                     if ref.href:
                         if ref.scope == "external" or "://" in ref.href:
                             target = ref.href
+                            target_el_id = ""
                         else:
-                            resolved = _resolve_target_path(eff_file_path, ref.href)
-                            target = make_node_key(resolved, eff_product, eff_version)
+                            href_parts = ref.href.split("#", 1)
+                            href_file = href_parts[0]
+                            target_el_id = href_parts[1] if len(href_parts) > 1 else ""
+                            resolved = _resolve_target_path(eff_file_path, href_file)
+                            target = self._resolve_map_target_node_key(
+                                resolved, eff_product, eff_version
+                            )
                         self.add_edge(
                             source=node_key,
                             target=target,
                             edge_type=EdgeType.INCLUDES,
+                            target_element_id=target_el_id,
                             source_file=eff_file_path,
                             line=ref.line,
                             metadata={
@@ -709,6 +731,226 @@ class GraphStore:
             edges=collected_edges,
             visited_keys=visited_order,
         )
+
+    def _resolve_map_target_node_key(
+        self, resolved_file: str, product: str, version: str
+    ) -> str:
+        """Resolve an INCLUDES edge target node_key, matching known topic/map when map has empty product/version."""
+        if not product and not version:
+            topic_rows = self._conn.execute(
+                "SELECT node_key FROM topics WHERE file_path = ? ORDER BY node_key",
+                (resolved_file,),
+            ).fetchall()
+            if len(topic_rows) == 1:
+                return str(topic_rows[0]["node_key"])
+            if not topic_rows:
+                map_rows = self._conn.execute(
+                    "SELECT node_key FROM maps WHERE file_path = ? ORDER BY node_key",
+                    (resolved_file,),
+                ).fetchall()
+                if len(map_rows) == 1:
+                    return str(map_rows[0]["node_key"])
+        return make_node_key(resolved_file, product, version)
+
+    @staticmethod
+    def _extract_file_path_from_key(node_or_target: str) -> str:
+        """Extract normalized file_path from a canonical node_key or target string."""
+        raw = (node_or_target or "").strip()
+        if not raw or "://" in raw:
+            return ""
+        if "|" in raw:
+            raw = raw.split("|", 1)[0]
+        elif "::" in raw:
+            raw = raw.split("::", 1)[0]
+        if "#" in raw:
+            raw = raw.split("#", 1)[0]
+        return normalize_path(raw) if raw.strip() else ""
+
+    def set_file_hash(
+        self, file_path: str | Path, file_hash: str, doc_kind: str = ""
+    ) -> None:
+        """Record or update the indexed content hash and timestamp for a file."""
+        norm_path = normalize_path(file_path)
+        if not norm_path:
+            raise ValueError("file_path is required")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO indexed_files (file_path, file_hash, doc_kind, last_indexed_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(file_path) DO UPDATE SET
+                    file_hash = excluded.file_hash,
+                    doc_kind = excluded.doc_kind,
+                    last_indexed_at = excluded.last_indexed_at
+                """,
+                (norm_path, file_hash, doc_kind.strip(), now_iso),
+            )
+
+    def get_file_hash(self, file_path: str | Path) -> str | None:
+        """Return the last recorded file_hash for file_path, or None if not indexed."""
+        norm_path = normalize_path(file_path)
+        row = self._conn.execute(
+            "SELECT file_hash FROM indexed_files WHERE file_path = ?",
+            (norm_path,),
+        ).fetchone()
+        return str(row["file_hash"]) if row is not None else None
+
+    def get_all_file_hashes(self) -> dict[str, str]:
+        """Return a mapping of normalized file_path -> file_hash for all indexed files."""
+        rows = self._conn.execute(
+            "SELECT file_path, file_hash FROM indexed_files ORDER BY file_path"
+        ).fetchall()
+        return {str(row["file_path"]): str(row["file_hash"]) for row in rows}
+
+    def set_state(self, key: str, value: str) -> None:
+        """Persist a key-value entry in the index_state metadata table."""
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO index_state (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
+            )
+
+    def get_state(self, key: str) -> str | None:
+        """Retrieve a value from index_state by key, or None if unset."""
+        row = self._conn.execute(
+            "SELECT value FROM index_state WHERE key = ?",
+            (key,),
+        ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def remove_file(self, file_path: str | Path) -> None:
+        """Remove topics, maps, outgoing edges, map keys, and indexed_files entry for file_path."""
+        norm_path = normalize_path(file_path)
+        if not norm_path:
+            return
+
+        topic_keys = [
+            str(r["node_key"])
+            for r in self._conn.execute(
+                "SELECT node_key FROM topics WHERE file_path = ?", (norm_path,)
+            ).fetchall()
+        ]
+        map_keys = [
+            str(r["node_key"])
+            for r in self._conn.execute(
+                "SELECT node_key FROM maps WHERE file_path = ?", (norm_path,)
+            ).fetchall()
+        ]
+        all_keys = topic_keys + map_keys
+
+        with self._conn:
+            if all_keys:
+                placeholders = ", ".join("?" for _ in all_keys)
+                self._conn.execute(
+                    f"DELETE FROM edges WHERE source IN ({placeholders})",
+                    all_keys,
+                )
+            self._conn.execute(
+                "DELETE FROM edges WHERE source_file = ?",
+                (norm_path,),
+            )
+            if map_keys:
+                placeholders = ", ".join("?" for _ in map_keys)
+                self._conn.execute(
+                    f"DELETE FROM keys WHERE map_node_key IN ({placeholders})",
+                    map_keys,
+                )
+            self._conn.execute("DELETE FROM topics WHERE file_path = ?", (norm_path,))
+            self._conn.execute("DELETE FROM maps WHERE file_path = ?", (norm_path,))
+            self._conn.execute(
+                "DELETE FROM indexed_files WHERE file_path = ?", (norm_path,)
+            )
+
+    def get_1hop_neighbor_files(self, file_paths: list[str]) -> set[str]:
+        """Return 1-hop neighbor file_paths connected via edges or KEYREFS/keys, excluding inputs."""
+        input_files = {normalize_path(fp) for fp in file_paths if normalize_path(fp)}
+        if not input_files:
+            return set()
+
+        placeholders = ", ".join("?" for _ in input_files)
+        params = tuple(sorted(input_files))
+
+        topic_rows = self._conn.execute(
+            f"SELECT node_key FROM topics WHERE file_path IN ({placeholders})",
+            params,
+        ).fetchall()
+        map_rows = self._conn.execute(
+            f"SELECT node_key FROM maps WHERE file_path IN ({placeholders})",
+            params,
+        ).fetchall()
+
+        seed_topic_keys = {str(r["node_key"]) for r in topic_rows}
+        seed_map_keys = {str(r["node_key"]) for r in map_rows}
+        seed_keys = seed_topic_keys | seed_map_keys
+
+        key_rows = self._conn.execute("SELECT map_node_key, key_name FROM keys").fetchall()
+        defined_key_names: set[str] = set()
+        for kr in key_rows:
+            m_key = str(kr["map_node_key"])
+            if m_key in seed_map_keys or self._extract_file_path_from_key(m_key) in input_files:
+                k_name = str(kr["key_name"]).strip()
+                if k_name:
+                    defined_key_names.add(k_name)
+
+        neighbors: set[str] = set()
+        referenced_key_names: set[str] = set()
+
+        all_edges = self._conn.execute(
+            "SELECT source, target, edge_type, source_file FROM edges"
+        ).fetchall()
+
+        for edge in all_edges:
+            src = str(edge["source"])
+            tgt = str(edge["target"])
+            et = str(edge["edge_type"])
+            src_file_col = normalize_path(edge["source_file"]) if edge["source_file"] else ""
+            src_file = src_file_col or self._extract_file_path_from_key(src)
+
+            src_matches = (src in seed_keys) or (src_file in input_files)
+
+            if et == EdgeType.KEYREFS.value:
+                key_name = tgt.strip()
+                if src_matches and key_name:
+                    referenced_key_names.add(key_name)
+                if key_name in defined_key_names and src_file:
+                    neighbors.add(src_file)
+                continue
+
+            tgt_file = self._extract_file_path_from_key(tgt)
+            tgt_matches = (tgt in seed_keys) or (tgt_file in input_files)
+
+            if src_matches and tgt_file:
+                neighbors.add(tgt_file)
+            if tgt_matches and src_file:
+                neighbors.add(src_file)
+
+        if referenced_key_names:
+            for kr in key_rows:
+                if str(kr["key_name"]).strip() in referenced_key_names:
+                    map_file = self._extract_file_path_from_key(str(kr["map_node_key"]))
+                    if map_file:
+                        neighbors.add(map_file)
+
+        neighbors -= input_files
+        neighbors.discard("")
+        return neighbors
+
+    def get_counts(self) -> dict[str, int]:
+        """Return counts of topics, maps, keys, edges, and indexed_files."""
+        return {
+            "topics": int(self._conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0]),
+            "maps": int(self._conn.execute("SELECT COUNT(*) FROM maps").fetchone()[0]),
+            "keys": int(self._conn.execute("SELECT COUNT(*) FROM keys").fetchone()[0]),
+            "edges": int(self._conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]),
+            "indexed_files": int(
+                self._conn.execute("SELECT COUNT(*) FROM indexed_files").fetchone()[0]
+            ),
+        }
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""

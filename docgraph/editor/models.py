@@ -27,6 +27,26 @@ class FixedXref(BaseModel):
     line: int = 0
 
 
+class FixedKeydef(BaseModel):
+    """Key definition updated once in a DITA map for a command or terminology change."""
+
+    map_file: str
+    key_name: str
+    old_value: str
+    new_value: str
+    line: int = 0
+
+
+class FixedOccurrence(BaseModel):
+    """Safe text replacement applied to a non-error, non-variable XML element."""
+
+    file_path: str
+    element_tag: str
+    old_text: str
+    new_text: str
+    line: int = 0
+
+
 class PRBatch(BaseModel):
     """Metadata for a single git branch / PR batch (<= max_files per batch)."""
 
@@ -48,6 +68,9 @@ class ApplyResult(BaseModel):
     dry_run: bool = False
     deprecated_files: list[str] = Field(default_factory=list)
     fixed_xrefs: list[FixedXref] = Field(default_factory=list)
+    fixed_keydefs: list[FixedKeydef] = Field(default_factory=list)
+    fixed_occurrences: list[FixedOccurrence] = Field(default_factory=list)
+    fixed_conref_sources: list[str] = Field(default_factory=list)
     flagged_conrefs: list[FlaggedConref] = Field(default_factory=list)
     cleaned_maps: list[str] = Field(default_factory=list)
     archive_map: str | None = None

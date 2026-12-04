@@ -4,18 +4,29 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from docgraph.editor.command_terminology import apply_command_terminology_change
 from docgraph.editor.deprecation import apply_deprecation_mode_b
 from docgraph.editor.git_pr import create_pr_batches, plan_pr_batches
-from docgraph.editor.models import ApplyResult, FixedXref, FlaggedConref, PRBatch
+from docgraph.editor.models import (
+    ApplyResult,
+    FixedKeydef,
+    FixedOccurrence,
+    FixedXref,
+    FlaggedConref,
+    PRBatch,
+)
 from docgraph.impact.models import ImpactReport
 from docgraph.intent.models import ChangeIntent, ChangeType
 
 __all__ = [
     "ApplyResult",
+    "FixedKeydef",
+    "FixedOccurrence",
     "FixedXref",
     "FlaggedConref",
     "PRBatch",
     "apply_change",
+    "apply_command_terminology_change",
     "apply_deprecation_mode_b",
     "create_pr_batches",
     "plan_pr_batches",
@@ -29,6 +40,7 @@ def apply_change(
     *,
     dry_run: bool = False,
     create_pr: bool = True,
+    approve_conref_sources: bool = False,
     max_pr_files: int = 50,
     report_path: Path | str | None = None,
     base_branch: str | None = None,
@@ -46,6 +58,19 @@ def apply_change(
             base_branch=base_branch,
         )
 
+    if intent.type in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE):
+        return apply_command_terminology_change(
+            repo_path=repo_path,
+            intent=intent,
+            report=report,
+            dry_run=dry_run,
+            create_pr=create_pr,
+            approve_conref_sources=approve_conref_sources,
+            max_pr_files=max_pr_files,
+            report_path=report_path,
+            base_branch=base_branch,
+        )
+
     raise NotImplementedError(
-        f"Editing for change type '{intent.type.value}' is not implemented in Phase 5."
+        f"Editing for change type '{intent.type.value}' is not implemented yet."
     )

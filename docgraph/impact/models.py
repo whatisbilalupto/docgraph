@@ -42,6 +42,19 @@ class ImpactedTopic(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class ImpactedKeydef(BaseModel):
+    """Structured impact record for a DITA <keydef> matching a command or terminology change."""
+
+    key_name: str
+    map_file_path: str
+    map_node_key: str
+    old_value: str
+    new_value: str
+    classification: ImpactClassification = ImpactClassification.AUTO_FIXABLE
+    action: str = "update-keydef"
+    line: int = 0
+
+
 class ImpactReport(BaseModel):
     """Complete impact analysis report produced by ImpactEngine."""
 
@@ -61,6 +74,7 @@ class ImpactReport(BaseModel):
         }
     )
     impacted_topics: list[ImpactedTopic] = Field(default_factory=list)
+    impacted_keydefs: list[ImpactedKeydef] = Field(default_factory=list)
     excluded_topics: list[dict[str, Any]] = Field(default_factory=list)
     key_expansions: list[dict[str, Any]] = Field(default_factory=list)
 

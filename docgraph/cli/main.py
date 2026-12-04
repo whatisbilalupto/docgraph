@@ -313,7 +313,8 @@ def impact(
         f"keep-as-is={report.summary.get('keep-as-is', 0)} "
         f"needs-screenshot={report.summary.get('needs-screenshot', 0)} "
         f"excluded={len(report.excluded_topics)} "
-        f"key_expansions={len(report.key_expansions)}"
+        f"key_expansions={len(report.key_expansions)} "
+        f"impacted_keydefs={len(report.impacted_keydefs)}"
     )
     for item in report.impacted_topics:
         flags: list[str] = []
@@ -361,6 +362,11 @@ def apply(
         "--no-pr",
         help="Apply file edits without creating git branches or commits.",
     ),
+    approve_conrefs: bool = typer.Option(
+        False,
+        "--approve-conrefs",
+        help="Allow fixing flagged conref source topics once (consumers are never edited).",
+    ),
     jira: bool = typer.Option(
         False,
         "--jira",
@@ -405,6 +411,7 @@ def apply(
             report=report,
             dry_run=dry_run,
             create_pr=not no_pr,
+            approve_conref_sources=approve_conrefs,
         )
     except NotImplementedError as exc:
         typer.echo(f"Error: {exc}")
@@ -419,6 +426,9 @@ def apply(
         f"Apply [{result.change_id}] ({mode_label}) type={result.change_type} "
         f"deprecated={result.counts.get('deprecated', 0)} "
         f"xrefs_fixed={result.counts.get('xrefs_fixed', 0)} "
+        f"keydefs_fixed={result.counts.get('keydefs_fixed', 0)} "
+        f"occurrences_fixed={result.counts.get('occurrences_fixed', 0)} "
+        f"conref_sources_fixed={result.counts.get('conref_sources_fixed', 0)} "
         f"conrefs_flagged={result.counts.get('conrefs_flagged', 0)} "
         f"maps_cleaned={result.counts.get('maps_cleaned', 0)} "
         f"kept_as_is={result.counts.get('kept_as_is', 0)} "

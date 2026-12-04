@@ -15,6 +15,7 @@ from docgraph.graph.models import EdgeType, normalize_path
 from docgraph.graph.store import GraphStore, _resolve_target_path
 from docgraph.impact.models import (
     ImpactClassification,
+    ImpactedKeydef,
     ImpactedTopic,
     ImpactReport,
 )
@@ -22,7 +23,10 @@ from docgraph.intent.models import ChangeIntent, ChangeType
 
 _ERROR_CONTAINER_TAGS: frozenset[str] = frozenset({"msgblock", "msgph", "systemoutput"})
 _CODE_ERROR_TAGS: frozenset[str] = frozenset({"codeblock", "codeph"})
-_TROUBLE_TAGS: frozenset[str] = frozenset({"cause", "remedy", "troubleSolution"})
+_TROUBLE_TAGS: frozenset[str] = frozenset({"condition", "cause", "remedy", "troubleSolution"})
+_CODE_VAR_CONTAINER_TAGS: frozenset[str] = frozenset(
+    {"codeblock", "pre", "varname", "parmname", "apiname", "synph"}
+)
 _SKIP_BODY_TAGS: frozenset[str] = frozenset({"prolog", "titlealts"})
 
 _ERROR_INDICATOR_RE = re.compile(
@@ -43,6 +47,7 @@ class _XmlInspection:
     parse_error: str = ""
     has_normal_match: bool = False
     has_error_match: bool = False
+    has_code_variable_match: bool = False
     has_screenshot_match: bool = False
     screenshot_matches: list[dict[str, Any]] = field(default_factory=list)
     error_contexts: list[str] = field(default_factory=list)
@@ -63,6 +68,7 @@ class _TraversalState:
     xref_targets_deprecated_seed: bool = False
     uses_deprecated_keyref: bool = False
     has_outgoing_conref_to_impacted: bool = False
+    has_incoming_conref: bool = False
     details: dict[str, Any] = field(default_factory=dict)
 
 
@@ -166,6 +172,152 @@ def _text_matches_any(text: str, needles: list[str]) -> bool:
     return any(n.lower() in lowered for n in needles)
 
 
+def _build_command_pattern(old_command: str) -> re.Pattern[str]:
+    """Compile a case-insensitive boundary-aware regex for a CLI command or flag."""
+    cmd = old_command.strip()
+    prefix = r"(?<![A-Za-z0-9_-])" if cmd and (cmd[0].isalnum() or cmd[0] in "_-") else ""
+    suffix = r"(?![A-Za-z0-9_-])" if cmd and (cmd[-1].isalnum() or cmd[-1] in "_-") else ""
+    return re.compile(f"{prefix}{re.escape(cmd)}{suffix}", re.IGNORECASE)
+
+
+def _is_variable_identifier_at(text: str, start: int, end: int, term: str) -> bool:
+    """Return True if text[start:end] sits inside a code variable identifier (foo_bar, $foo, FOO_BAR, --foo)."""
+    left = start
+    while left > 0 and (text[left - 1].isalnum() or text[left - 1] in "_$-"):
+        left -= 1
+    right = end
+    while right < len(text) and (text[right].isalnum() or text[right] in "_-"):
+        right += 1
+
+    token = text[left:right]
+    if left >= 2 and text[left - 2 : left] == "${":
+        return True
+    if token.startswith("$") or token.startswith("-"):
+        return True
+    if "_" in token:
+        return True
+    if token.isupper() and not term.isupper() and len(token) >= 2:
+        return True
+    if left < start or right > end:
+        if "-" in token:
+            return True
+        if any(c.isupper() for c in token[1:]) or any(c.isdigit() for c in token):
+            return True
+    return False
+
+
+def _inspect_terminology_text(
+    text: str,
+    old_term: str,
+    *,
+    in_codeph: bool = False,
+) -> tuple[bool, bool]:
+    """Inspect text for a terminology term, returning (has_normal_match, has_code_var_match)."""
+    if not text or not old_term:
+        return (False, False)
+    pattern = re.compile(re.escape(old_term), re.IGNORECASE)
+    has_normal = False
+    has_code_var = False
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        left = start
+        while left > 0 and (text[left - 1].isalnum() or text[left - 1] in "_$-"):
+            left -= 1
+        right = end
+        while right < len(text) and (text[right].isalnum() or text[right] in "_-"):
+            right += 1
+
+        if in_codeph:
+            if _is_variable_identifier_at(text, start, end, old_term):
+                has_code_var = True
+            elif left == start and right == end:
+                has_normal = True
+        else:
+            if left == start and right == end:
+                has_normal = True
+    return (has_normal, has_code_var)
+
+
+def _text_matches_intent(text: str, intent: ChangeIntent, needles: list[str]) -> bool:
+    """Return True if text matches the intent's normal search criteria."""
+    if not text or not needles:
+        return False
+    if intent.type == ChangeType.COMMAND_CHANGE and intent.old_command:
+        return bool(_build_command_pattern(intent.old_command).search(text))
+    if intent.type == ChangeType.TERMINOLOGY_CHANGE and intent.old_term:
+        has_normal, _ = _inspect_terminology_text(text, intent.old_term.strip(), in_codeph=False)
+        return has_normal
+    return _text_matches_any(text, needles)
+
+
+def _replace_text_for_intent(text: str, intent: ChangeIntent) -> str:
+    """Safely replace old_command/old_term in text according to intent type rules."""
+    if not text:
+        return text
+    if intent.type == ChangeType.COMMAND_CHANGE:
+        old_cmd = (intent.old_command or "").strip()
+        new_cmd = (intent.new_command or "").strip()
+        if not old_cmd:
+            return text
+        return _build_command_pattern(old_cmd).sub(lambda _: new_cmd, text)
+
+    if intent.type == ChangeType.TERMINOLOGY_CHANGE:
+        old_term = (intent.old_term or "").strip()
+        new_term = (intent.new_term or "").strip()
+        if not old_term:
+            return text
+        pattern = re.compile(re.escape(old_term), re.IGNORECASE)
+
+        def _repl(match: re.Match[str]) -> str:
+            start, end = match.span()
+            left = start
+            while left > 0 and (text[left - 1].isalnum() or text[left - 1] in "_$-"):
+                left -= 1
+            right = end
+            while right < len(text) and (text[right].isalnum() or text[right] in "_-"):
+                right += 1
+            if left != start or right != end:
+                return match.group(0)
+            if _is_variable_identifier_at(text, start, end, old_term):
+                return match.group(0)
+            matched = match.group(0)
+            if matched == old_term:
+                return new_term
+            if old_term.islower() and new_term.islower() and matched[:1].isupper() and matched[1:].islower():
+                return new_term[:1].upper() + new_term[1:]
+            return new_term
+
+        return pattern.sub(_repl, text)
+
+    return text
+
+
+def _replace_keydef_text(
+    text: str,
+    intent: ChangeIntent,
+    *,
+    allow_slug_fallback: bool = False,
+) -> str:
+    """Compute replacement text for a <keydef> value or href."""
+    replaced = _replace_text_for_intent(text, intent)
+    if replaced != text:
+        return replaced
+    if not allow_slug_fallback:
+        return text
+    # Fallback substring replacement only for href slugs like "cloudcore-guide.dita"
+    if intent.type == ChangeType.COMMAND_CHANGE and intent.old_command:
+        old_val = intent.old_command.strip()
+        new_val = (intent.new_command or "").strip()
+        if old_val:
+            return re.sub(re.escape(old_val), lambda _: new_val, text, flags=re.IGNORECASE)
+    elif intent.type == ChangeType.TERMINOLOGY_CHANGE and intent.old_term:
+        old_val = intent.old_term.strip()
+        new_val = (intent.new_term or "").strip()
+        if old_val:
+            return re.sub(re.escape(old_val), lambda _: new_val, text, flags=re.IGNORECASE)
+    return text
+
+
 def _match_screenshot_alt(
     alt_text: str,
     intent: ChangeIntent,
@@ -199,14 +351,23 @@ def _match_screenshot_alt(
     return matched
 
 
-def _is_error_element(element: etree._Element, intent_type: ChangeType) -> bool:
+def _is_error_element(
+    element: etree._Element,
+    intent_type: ChangeType,
+    *,
+    in_troubleshooting: bool = False,
+) -> bool:
     """Return True if element represents an error-example container or error message context."""
     tag = _localname(element)
     if tag in _ERROR_CONTAINER_TAGS:
         return True
+    if in_troubleshooting and tag in (_TROUBLE_TAGS | {"troublebody", "codeph", "codeblock"}):
+        return True
     if tag in _CODE_ERROR_TAGS:
         return bool(_ERROR_INDICATOR_RE.search(_element_text(element)))
     if tag in _TROUBLE_TAGS:
+        if intent_type in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE):
+            return True
         return bool(_ERROR_INDICATOR_RE.search(_element_text(element)))
     if tag == "p":
         direct = _direct_text(element)
@@ -219,12 +380,38 @@ def _is_error_element(element: etree._Element, intent_type: ChangeType) -> bool:
     return False
 
 
-def _has_error_descendant(element: etree._Element, intent_type: ChangeType) -> bool:
-    """Return True if any descendant element is an error-example element."""
+def _has_error_descendant(
+    element: etree._Element,
+    intent_type: ChangeType,
+    *,
+    in_troubleshooting: bool = False,
+) -> bool:
+    """Return True if any descendant element is an error-example or protected context element."""
     for child in element:
         if not isinstance(child.tag, str):
             continue
-        if _is_error_element(child, intent_type) or _has_error_descendant(child, intent_type):
+        child_tag = _localname(child)
+        if child_tag == "image":
+            return True
+        if (child.attrib.get("conref") or "").strip():
+            return True
+        if intent_type == ChangeType.TERMINOLOGY_CHANGE and (
+            child_tag in _CODE_VAR_CONTAINER_TAGS or child_tag == "codeph"
+        ):
+            return True
+        if _is_error_element(child, intent_type, in_troubleshooting=in_troubleshooting) or _has_error_descendant(
+            child, intent_type, in_troubleshooting=in_troubleshooting
+        ):
+            return True
+    return False
+
+
+def _has_conref_or_image_descendant(element: etree._Element) -> bool:
+    """Return True if any descendant element is an <image> or carries @conref."""
+    for child in element.iter():
+        if child is element or not isinstance(child.tag, str):
+            continue
+        if _localname(child) == "image" or (child.attrib.get("conref") or "").strip():
             return True
     return False
 
@@ -270,8 +457,13 @@ class ImpactEngine:
             return inspection
 
         needles = _search_needles_for_intent(intent)
+        in_troubleshooting = _localname(root) == "troubleshooting"
 
-        def walk(el: etree._Element, in_error_context: bool) -> None:
+        def walk(
+            el: etree._Element,
+            in_error_context: bool,
+            in_code_var_context: bool,
+        ) -> None:
             if not isinstance(el.tag, str):
                 return
             tag = _localname(el)
@@ -306,37 +498,87 @@ class ImpactEngine:
                     )
                 return
 
-            el_is_error = in_error_context or _is_error_element(el, intent.type)
-            if el_is_error and needles and _text_matches_any(_element_text(el), needles):
-                inspection.has_error_match = True
-                snippet = _element_text(el)[:200]
-                if snippet and snippet not in inspection.error_contexts:
-                    inspection.error_contexts.append(snippet)
+            el_is_error = in_error_context or _is_error_element(
+                el, intent.type, in_troubleshooting=in_troubleshooting
+            )
+            if el_is_error:
+                has_protected_child = _has_conref_or_image_descendant(el)
+                if not has_protected_child:
+                    if needles and _text_matches_any(_element_text(el), needles):
+                        inspection.has_error_match = True
+                        snippet = _element_text(el)[:200]
+                        if snippet and snippet not in inspection.error_contexts:
+                            inspection.error_contexts.append(snippet)
+                        return
+                    if intent.type == ChangeType.DEPRECATE:
+                        el_txt = _element_text(el)
+                        if _STRICT_ERROR_INDICATOR_RE.search(el_txt):
+                            inspection.has_error_match = True
+                            snippet = el_txt[:200]
+                            if snippet and snippet not in inspection.error_contexts:
+                                inspection.error_contexts.append(snippet)
+                            return
+                else:
+                    direct = _direct_text(el)
+                    if needles and _text_matches_any(direct, needles):
+                        inspection.has_error_match = True
+                        snippet = direct[:200]
+                        if snippet and snippet not in inspection.error_contexts:
+                            inspection.error_contexts.append(snippet)
+                    elif intent.type == ChangeType.DEPRECATE and _STRICT_ERROR_INDICATOR_RE.search(direct):
+                        inspection.has_error_match = True
+                        snippet = direct[:200]
+                        if snippet and snippet not in inspection.error_contexts:
+                            inspection.error_contexts.append(snippet)
+                for child in el:
+                    walk(child, True, in_code_var_context)
                 return
 
-            if el_is_error and intent.type == ChangeType.DEPRECATE:
-                el_txt = _element_text(el)
-                if _STRICT_ERROR_INDICATOR_RE.search(el_txt):
-                    inspection.has_error_match = True
-                    snippet = el_txt[:200]
-                    if snippet and snippet not in inspection.error_contexts:
-                        inspection.error_contexts.append(snippet)
+            # Terminology code-block / variable identifier protection
+            if intent.type == ChangeType.TERMINOLOGY_CHANGE:
+                el_is_code_var = in_code_var_context or (tag in _CODE_VAR_CONTAINER_TAGS)
+                if el_is_code_var:
+                    if needles and not _has_conref_or_image_descendant(el):
+                        if _text_matches_any(_element_text(el), needles):
+                            inspection.has_code_variable_match = True
+                        return
+                    if needles and _text_matches_any(_direct_text(el), needles):
+                        inspection.has_code_variable_match = True
+                    for child in el:
+                        walk(child, el_is_error, True)
                     return
 
-            if not el_is_error and needles and not _has_error_descendant(el, intent.type):
-                if _text_matches_any(_element_text(el), needles):
+                if tag == "codeph" and intent.old_term:
+                    direct = _direct_text(el)
+                    found_norm, found_var = _inspect_terminology_text(
+                        direct, intent.old_term.strip(), in_codeph=True
+                    )
+                    if found_norm:
+                        inspection.has_normal_match = True
+                    if found_var:
+                        inspection.has_code_variable_match = True
+                    for child in el:
+                        walk(child, el_is_error, False)
+                    return
+
+            if (
+                not el_is_error
+                and needles
+                and not _has_error_descendant(el, intent.type, in_troubleshooting=in_troubleshooting)
+            ):
+                if _text_matches_intent(_element_text(el), intent, needles):
                     inspection.has_normal_match = True
                     return
 
             if not el_is_error and needles:
                 direct = _direct_text(el)
-                if _text_matches_any(direct, needles):
+                if _text_matches_intent(direct, intent, needles):
                     inspection.has_normal_match = True
 
             for child in el:
-                walk(child, el_is_error)
+                walk(child, el_is_error, in_code_var_context)
 
-        walk(root, False)
+        walk(root, in_troubleshooting, False)
         return inspection
 
     def _resolve_target_topics(
@@ -537,6 +779,7 @@ class ImpactEngine:
 
         excluded_map: dict[str, dict[str, Any]] = {}
         expansions_map: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        impacted_keydefs_map: dict[tuple[str, str], ImpactedKeydef] = {}
         states: dict[str, _TraversalState] = {}
         inspections: dict[str, _XmlInspection | None] = {}
 
@@ -568,8 +811,26 @@ class ImpactEngine:
         needles = _search_needles_for_intent(intent)
 
         if intent.type in content_change_types and not intent.target_topics and self.repo_path is not None:
+            inspect_pool: dict[str, dict[str, Any]] = {
+                str(t["node_key"]): t for t in filtered_candidates
+            }
+            # Also include warehouse conref targets referenced by candidate topics
             for t in filtered_candidates:
-                nk = str(t["node_key"])
+                cand_nk = str(t["node_key"])
+                for edge in conref_edges:
+                    if edge["source"] != cand_nk:
+                        continue
+                    for tgt in self._resolve_target_topics(str(edge["target"]), intent):
+                        tgt_nk = str(tgt["node_key"])
+                        tgt_ver = str(tgt.get("version") or "").strip()
+                        if (
+                            tgt_nk not in inspect_pool
+                            and (not tgt_ver or _norm_eq(tgt_ver, intent.version))
+                            and not self._is_excluded(tgt, intent)
+                        ):
+                            inspect_pool[tgt_nk] = tgt
+
+            for nk, t in inspect_pool.items():
                 fp = str(t["file_path"])
                 insp = self._inspect_topic_xml(fp, intent, seed_tokens)
                 inspections[nk] = insp
@@ -578,6 +839,7 @@ class ImpactEngine:
                     or not insp.parsed_ok
                     or insp.has_normal_match
                     or insp.has_error_match
+                    or insp.has_code_variable_match
                     or insp.has_screenshot_match
                 ):
                     states[nk] = _TraversalState(
@@ -600,7 +862,7 @@ class ImpactEngine:
                     is_seed=True,
                 )
 
-        # Keydef value matching (e.g. <keydef keys="deploy-cmd"><keyword>--output</keyword></keydef>)
+        # Keydef value/href matching (e.g. <keydef keys="deploy-cmd"><keyword>--output</keyword></keydef>)
         if needles:
             scoped_keys = [
                 k
@@ -610,12 +872,42 @@ class ImpactEngine:
                     not str(k.get("version") or "").strip()
                     or _norm_eq(str(k.get("version") or ""), intent.version)
                 )
-                and _text_matches_any(str(k.get("value") or ""), needles)
+                and (
+                    (
+                        _text_matches_intent(str(k.get("value") or ""), intent, needles)
+                        if intent.type in content_change_types
+                        else _text_matches_any(str(k.get("value") or ""), needles)
+                    )
+                    or _text_matches_any(str(k.get("href") or ""), needles)
+                )
             ]
             for kd in scoped_keys:
                 kname = str(kd.get("key_name") or "").strip()
                 if not kname:
                     continue
+                if intent.type in content_change_types:
+                    map_nk = str(kd.get("map_node_key") or "")
+                    kd_dedup = (map_nk, kname)
+                    if kd_dedup not in impacted_keydefs_map:
+                        raw_val = str(kd.get("value") or "")
+                        raw_href = str(kd.get("href") or "")
+                        value_matched = _text_matches_intent(raw_val, intent, needles)
+                        old_val = raw_val if value_matched else raw_href
+                        new_val = _replace_keydef_text(
+                            old_val,
+                            intent,
+                            allow_slug_fallback=not value_matched,
+                        )
+                        impacted_keydefs_map[kd_dedup] = ImpactedKeydef(
+                            key_name=kname,
+                            map_file_path=GraphStore._extract_file_path_from_key(map_nk),
+                            map_node_key=map_nk,
+                            old_value=old_val,
+                            new_value=new_val,
+                            classification=ImpactClassification.AUTO_FIXABLE,
+                            action="update-keydef",
+                            line=int(kd.get("line") or 0),
+                        )
                 for ke in keyref_edges:
                     raw_target = str(ke.get("target") or "").strip()
                     if raw_target != kname and not raw_target.startswith(f"{kname}/"):
@@ -783,6 +1075,8 @@ class ImpactEngine:
                     str(src_topic.get("product") or ""), intent.product, allow_empty=True
                 ):
                     continue
+                if not self._is_excluded(src_topic, intent):
+                    cur_state.has_incoming_conref = True
                 enqueue_or_update(src_topic, cur_state, "conref")
 
             # 2c. Incoming XREFS
@@ -908,6 +1202,7 @@ class ImpactEngine:
                 elif edge_targets_node(edge, nk, fp):
                     if str(edge["source"]) in impacted_keys:
                         st.via_types.add("conref")
+                        st.has_incoming_conref = True
 
             for edge in xref_edges:
                 if edge["source"] == nk:
@@ -1010,6 +1305,11 @@ class ImpactEngine:
             ),
         )
 
+        impacted_keydefs_list = sorted(
+            impacted_keydefs_map.values(),
+            key=lambda kd: (kd.map_file_path, kd.line, kd.key_name),
+        )
+
         return ImpactReport(
             change_id=intent.change_id,
             change_type=intent.type.value,
@@ -1020,6 +1320,7 @@ class ImpactEngine:
             total_impacted=len(impacted_topics),
             summary=summary,
             impacted_topics=impacted_topics,
+            impacted_keydefs=impacted_keydefs_list,
             excluded_topics=excluded_list,
             key_expansions=key_expansions_list,
         )
@@ -1048,6 +1349,22 @@ class ImpactEngine:
                 if is_shared
                 else ""
             )
+            if (
+                intent.type in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE)
+                and state.has_incoming_conref
+                and not state.has_outgoing_conref_to_impacted
+            ):
+                state.details["is_conref_source"] = True
+                return (
+                    ImpactClassification.NEEDS_REVIEW,
+                    "fix-conref-source",
+                    (
+                        "Conref source topic referenced by incoming @conref edges; "
+                        f"flagged for human approval before fixing once{shared_note}."
+                    ),
+                    False,
+                    True,
+                )
             return (
                 ImpactClassification.NEEDS_REVIEW,
                 "flag-conref",
@@ -1077,6 +1394,23 @@ class ImpactEngine:
                 ImpactClassification.KEEP_AS_IS,
                 "keep-as-is",
                 "Matches occur only inside error examples or troubleshooting diagnostics.",
+                False,
+                False,
+            )
+
+        # 3b. Code-block / variable identifier protection for terminology changes
+        if (
+            intent.type == ChangeType.TERMINOLOGY_CHANGE
+            and inspection is not None
+            and inspection.parsed_ok
+            and inspection.has_code_variable_match
+            and not inspection.has_normal_match
+        ):
+            state.details["code_variable_only"] = True
+            return (
+                ImpactClassification.KEEP_AS_IS,
+                "do-not-fix",
+                "Matches occur only inside code blocks or variable-like code identifiers.",
                 False,
                 False,
             )

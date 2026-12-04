@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="topic_install_v3">
+  <title>Installing NimbusX 3.0</title>
+  <shortdesc>Install NimbusX 3.0 with zero-downtime cluster orchestration.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="administrator"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>Deploy the NimbusX 3.0 control plane using the unified installer package.</p>
+    <p>If startup checks fail, see <xref href="topic_troubleshoot.dita">Troubleshooting NimbusX</xref>.</p>
+  </body>
+</topic>

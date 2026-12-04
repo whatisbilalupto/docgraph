@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docgraph"
+version = "0.1.0"
+description = "Offline-capable DITA Knowledge Graph, Impact Analyzer, and Safe Editor"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12",
+    "lxml>=5.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+docgraph = "docgraph.cli.main:app"
+
+[tool.setuptools.packages.find]
+include = ["docgraph*"]

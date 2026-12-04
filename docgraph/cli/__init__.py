@@ -1,0 +1,1 @@
+"""DocGraph CLI package."""

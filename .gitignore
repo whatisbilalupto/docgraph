@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dashboard/dist/
+*.db
+*.sqlite
+.coverage
+dist/
+build/
+*.egg-info/

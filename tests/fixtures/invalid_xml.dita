@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<topic id="invalid_xml">
+  <title>Malformed NimbusX Topic</title>
+  <body>
+    <p>This XML file intentionally contains an unclosed paragraph tag.
+  </body>
+</topic>

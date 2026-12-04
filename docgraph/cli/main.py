@@ -5,15 +5,17 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 from pathlib import Path
+import tempfile
 from typing import Optional
 
 import typer
 
 from docgraph import __version__
+from docgraph.editor import apply_change
 from docgraph.graph import GraphStore
 from docgraph.impact import analyze_impact
 from docgraph.indexer import index_repo
-from docgraph.intent import IntentValidationError, parse_change_yaml, parse_jira_ticket
+from docgraph.intent import ChangeIntent, IntentValidationError, parse_change_yaml, parse_jira_ticket
 from docgraph.parser import ParsedMap, ParsedTopic, safe_parse_dita_file
 
 app = typer.Typer(
@@ -198,6 +200,48 @@ def intent(
     typer.echo(f"  exclude_changelogs: {parsed_intent.exclude_changelogs}")
 
 
+def _load_intent_or_exit(
+    change_file: Path,
+    *,
+    jira: bool,
+    json_output: bool,
+) -> ChangeIntent:
+    """Parse a change YAML or Jira ticket file, or print structured error and exit."""
+    try:
+        if jira or change_file.suffix.lower() == ".json":
+            return parse_jira_ticket(change_file)
+        return parse_change_yaml(change_file)
+    except IntentValidationError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "valid": False,
+                        "error": exc.message,
+                        "code": exc.code,
+                        "questions": exc.questions,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(f"Validation error [{exc.code}]: {exc.message}")
+            if exc.questions:
+                typer.echo("Clarifying questions:")
+                for idx, question in enumerate(exc.questions, start=1):
+                    typer.echo(f"  {idx}. {question}")
+        raise typer.Exit(code=1) from exc
+
+
+def _resolve_db_path(repo: Path, db: Optional[Path]) -> Path:
+    """Resolve the GraphStore SQLite path for a repository."""
+    if db is not None:
+        return db
+    repo_db = repo / ".docgraph" / "docgraph.db"
+    cwd_db = Path(".docgraph") / "docgraph.db"
+    return repo_db if repo_db.exists() else cwd_db
+
+
 @app.command()
 def impact(
     change: Path = typer.Option(
@@ -239,38 +283,8 @@ def impact(
         typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
         raise typer.Exit(code=1)
 
-    try:
-        if jira or change.suffix.lower() == ".json":
-            parsed_intent = parse_jira_ticket(change)
-        else:
-            parsed_intent = parse_change_yaml(change)
-    except IntentValidationError as exc:
-        if json_output:
-            typer.echo(
-                json.dumps(
-                    {
-                        "valid": False,
-                        "error": exc.message,
-                        "code": exc.code,
-                        "questions": exc.questions,
-                    },
-                    indent=2,
-                )
-            )
-        else:
-            typer.echo(f"Validation error [{exc.code}]: {exc.message}")
-            if exc.questions:
-                typer.echo("Clarifying questions:")
-                for idx, question in enumerate(exc.questions, start=1):
-                    typer.echo(f"  {idx}. {question}")
-        raise typer.Exit(code=1) from exc
-
-    if db is not None:
-        db_path = db
-    else:
-        repo_db = repo / ".docgraph" / "docgraph.db"
-        cwd_db = Path(".docgraph") / "docgraph.db"
-        db_path = repo_db if repo_db.exists() else cwd_db
+    parsed_intent = _load_intent_or_exit(change, jira=jira, json_output=json_output)
+    db_path = _resolve_db_path(repo, db)
 
     if not db_path.exists():
         typer.echo(f"Error: Graph database not found at '{db_path}'. Run 'docgraph index' first.")
@@ -316,6 +330,111 @@ def impact(
         )
     if output is not None:
         typer.echo(f"Wrote impact report to {output}")
+
+
+@app.command()
+def apply(
+    change: Path = typer.Option(
+        ...,
+        "--change",
+        "-c",
+        help="Path to a change specification YAML or Jira ticket JSON/YAML file.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview changes without modifying files or git.",
+    ),
+    no_pr: bool = typer.Option(
+        False,
+        "--no-pr",
+        help="Apply file edits without creating git branches or commits.",
+    ),
+    jira: bool = typer.Option(
+        False,
+        "--jira",
+        help="Parse the change file as a Jira ticket payload.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the apply result as JSON to stdout.",
+    ),
+) -> None:
+    """Apply a validated documentation change safely to a DITA repository."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    parsed_intent = _load_intent_or_exit(change, jira=jira, json_output=json_output)
+    target_db = db if db is not None else (repo / ".docgraph" / "docgraph.db")
+
+    temp_dir: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        if target_db.exists():
+            effective_db = target_db
+        elif dry_run:
+            temp_dir = tempfile.TemporaryDirectory()
+            effective_db = Path(temp_dir.name) / "docgraph.db"
+            index_repo(repo_path=repo, db_path=effective_db)
+        else:
+            effective_db = target_db
+            index_repo(repo_path=repo, db_path=effective_db)
+
+        with GraphStore(effective_db) as store:
+            report = analyze_impact(store, parsed_intent, repo_path=repo)
+    finally:
+        if temp_dir is not None:
+            temp_dir.cleanup()
+
+    try:
+        result = apply_change(
+            repo_path=repo,
+            intent=parsed_intent,
+            report=report,
+            dry_run=dry_run,
+            create_pr=not no_pr,
+        )
+    except NotImplementedError as exc:
+        typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(result.to_json())
+        return
+
+    mode_label = "DRY-RUN" if result.dry_run else "APPLIED"
+    typer.echo(
+        f"Apply [{result.change_id}] ({mode_label}) type={result.change_type} "
+        f"deprecated={result.counts.get('deprecated', 0)} "
+        f"xrefs_fixed={result.counts.get('xrefs_fixed', 0)} "
+        f"conrefs_flagged={result.counts.get('conrefs_flagged', 0)} "
+        f"maps_cleaned={result.counts.get('maps_cleaned', 0)} "
+        f"kept_as_is={result.counts.get('kept_as_is', 0)} "
+        f"needs_screenshot={result.counts.get('needs_screenshot', 0)} "
+        f"total_files_changed={result.counts.get('total_files_changed', 0)}"
+    )
+    if result.archive_map:
+        typer.echo(f"Archive map: {result.archive_map}")
+    if result.report_path:
+        typer.echo(f"Report: {result.report_path}")
+    for pr in result.prs:
+        sha_info = f" ({pr.commit_sha[:8]})" if pr.commit_sha else ""
+        typer.echo(
+            f"PR batch {pr.part}/{pr.total_parts}: {pr.branch_name} <- {pr.base_branch} "
+            f"[{len(pr.files)} files]{sha_info}"
+        )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import typer
 
 from docgraph import __version__
 from docgraph.indexer import index_repo
+from docgraph.intent import IntentValidationError, parse_change_yaml, parse_jira_ticket
 from docgraph.parser import ParsedMap, ParsedTopic, safe_parse_dita_file
 
 app = typer.Typer(
@@ -123,6 +124,76 @@ def index(
 
     for err in result.errors:
         typer.echo(f"WARNING: Skipped '{err.file_path}': {err.error}")
+
+
+@app.command()
+def intent(
+    change_file: Path = typer.Argument(
+        ...,
+        help="Path to a change specification YAML file or Jira ticket JSON/YAML file.",
+    ),
+    jira: bool = typer.Option(
+        False,
+        "--jira",
+        help="Parse the input file as a Jira ticket payload.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the parsed ChangeIntent or validation error as JSON.",
+    ),
+) -> None:
+    """Parse and validate a change specification YAML or Jira ticket."""
+    try:
+        if jira or change_file.suffix.lower() == ".json":
+            parsed_intent = parse_jira_ticket(change_file)
+        else:
+            parsed_intent = parse_change_yaml(change_file)
+    except IntentValidationError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "valid": False,
+                        "error": exc.message,
+                        "code": exc.code,
+                        "questions": exc.questions,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(f"Validation error [{exc.code}]: {exc.message}")
+            if exc.questions:
+                typer.echo("Clarifying questions:")
+                for idx, question in enumerate(exc.questions, start=1):
+                    typer.echo(f"  {idx}. {question}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(json.dumps(parsed_intent.to_dict(), indent=2))
+        return
+
+    typer.echo(
+        f"Intent [{parsed_intent.change_id}] type={parsed_intent.type.value} "
+        f"product={parsed_intent.product!r} version={parsed_intent.version!r} "
+        f"action_mode={parsed_intent.action_mode}"
+    )
+    if parsed_intent.replacement_version:
+        typer.echo(f"  replacement_version: {parsed_intent.replacement_version}")
+    if parsed_intent.replacement_topic:
+        typer.echo(f"  replacement_topic: {parsed_intent.replacement_topic}")
+    if parsed_intent.eol_date:
+        typer.echo(f"  eol_date: {parsed_intent.eol_date}")
+    if parsed_intent.old_command or parsed_intent.new_command:
+        typer.echo(
+            f"  command: {parsed_intent.old_command!r} -> {parsed_intent.new_command!r}"
+        )
+    if parsed_intent.old_term or parsed_intent.new_term:
+        typer.echo(f"  term: {parsed_intent.old_term!r} -> {parsed_intent.new_term!r}")
+    if parsed_intent.new_product:
+        typer.echo(f"  new_product: {parsed_intent.new_product!r}")
+    typer.echo(f"  exclude_changelogs: {parsed_intent.exclude_changelogs}")
 
 
 if __name__ == "__main__":

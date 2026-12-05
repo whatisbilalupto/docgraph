@@ -1,0 +1,6 @@
+provider: ollama
+base_url: http://localhost:11434/v1
+model: llama3.1:8b
+temperature: 0.1
+max_tokens: 2000
+timeout: 60

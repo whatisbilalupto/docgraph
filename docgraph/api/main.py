@@ -10,13 +10,19 @@ import os
 from pathlib import Path
 import sqlite3
 from typing import Any
-import urllib.error
-import urllib.request
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from docgraph.agent import (
+    DocGraphAgent,
+    LLMConfig,
+    load_llm_config,
+    parse_llm_config_dict,
+    save_llm_config,
+    test_llm_connection,
+)
 from docgraph.editor import apply_change
 from docgraph.graph.store import GraphStore
 from docgraph.impact import analyze_impact
@@ -650,20 +656,27 @@ def create_app(
         )
         return JSONResponse(status_code=201, content=entry)
 
-    @app.get("/api/settings/llm")
-    def get_llm_settings() -> dict[str, Any]:
+    def _load_active_llm_config() -> LLMConfig:
         store = _get_store()
         try:
             raw = store.get_state("llm_settings")
-            if not raw:
-                return dict(_DEFAULT_LLM_SETTINGS)
-            try:
-                parsed = json.loads(raw)
-                return {**_DEFAULT_LLM_SETTINGS, **parsed}
-            except json.JSONDecodeError:
-                return dict(_DEFAULT_LLM_SETTINGS)
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        return parse_llm_config_dict(parsed)
+                except Exception:
+                    pass
         finally:
             store.close()
+        return load_llm_config()
+
+    @app.get("/api/settings/llm")
+    def get_llm_settings() -> dict[str, Any]:
+        cfg = _load_active_llm_config()
+        data = cfg.model_dump(mode="json")
+        data["api_key"] = cfg.api_key or ""
+        return data
 
     @app.post("/api/settings/llm")
     async def post_llm_settings(request: Request) -> dict[str, Any]:
@@ -674,18 +687,19 @@ def create_app(
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="JSON body must be an object.")
 
-        settings = {
-            "provider": str(payload.get("provider") or _DEFAULT_LLM_SETTINGS["provider"]),
-            "base_url": str(payload.get("base_url") or ""),
-            "model": str(payload.get("model") or ""),
-            "temperature": float(payload.get("temperature", 0.1)),
-            "api_key": str(payload.get("api_key") or ""),
-        }
+        try:
+            cfg = parse_llm_config_dict(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid LLM settings: {exc}") from exc
+
+        settings = cfg.model_dump(mode="json")
+        settings["api_key"] = cfg.api_key or ""
         store = _get_store()
         try:
             store.set_state("llm_settings", json.dumps(settings))
         finally:
             store.close()
+        save_llm_config(cfg, resolved_db.parent / "llm.yaml")
         return {"saved": True, "settings": settings}
 
     @app.post("/api/settings/llm/test")
@@ -694,26 +708,65 @@ def create_app(
             payload = await request.json()
         except Exception:
             payload = {}
-        provider = str((payload or {}).get("provider") or "ollama")
-        base_url = str((payload or {}).get("base_url") or "").rstrip("/")
-
-        if provider == "rule_based":
-            return {"ok": True, "provider": provider, "message": "Rule-based mode active (offline, deterministic)."}
-        if not base_url:
-            return {"ok": False, "provider": provider, "message": "Base URL is required to test connection."}
-
-        probe_url = f"{base_url}/models" if not base_url.endswith("/models") else base_url
-        req = urllib.request.Request(probe_url, method="GET")
-        api_key = str((payload or {}).get("api_key") or "").strip()
-        if api_key:
-            req.add_header("Authorization", f"Bearer {api_key}")
+        if not isinstance(payload, dict):
+            payload = {}
         try:
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                return {"ok": resp.status < 400, "provider": provider, "message": f"Connected ({resp.status}) to {probe_url}"}
-        except urllib.error.HTTPError as exc:
-            return {"ok": exc.code in (401, 403), "provider": provider, "message": f"HTTP {exc.code} from {probe_url}"}
+            cfg = parse_llm_config_dict(payload) if payload else _load_active_llm_config()
         except Exception as exc:
-            return {"ok": False, "provider": provider, "message": f"Connection failed: {exc}"}
+            return {
+                "ok": False,
+                "provider": str(payload.get("provider") or ""),
+                "base_url": str(payload.get("base_url") or ""),
+                "message": f"Invalid LLM config: {exc}",
+            }
+        return test_llm_connection(cfg)
+
+    @app.post("/api/agent/propose")
+    async def agent_propose(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        if "jira" in payload and isinstance(payload["jira"], dict):
+            user_input: str | dict[str, Any] = payload["jira"]
+        elif "prompt" in payload:
+            user_input = str(payload.get("prompt") or "")
+        elif "fields" in payload or "key" in payload:
+            user_input = payload
+        else:
+            user_input = str(payload.get("input") or "")
+
+        cfg = _load_active_llm_config()
+        agent = DocGraphAgent(repo_path=resolved_repo, db_path=resolved_db, llm_config=cfg)
+        proposal = agent.propose_change(user_input)
+        return proposal.model_dump(mode="json")
+
+    @app.post("/api/agent/classify")
+    async def agent_classify(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        topic_type = str(payload.get("topic_type") or "")
+        element_tag = str(payload.get("element_tag") or "")
+        surrounding_text = str(payload.get("surrounding_text") or "")
+        intent_summary = str(payload.get("intent_summary") or "")
+
+        cfg = _load_active_llm_config()
+        agent = DocGraphAgent(repo_path=resolved_repo, db_path=resolved_db, llm_config=cfg)
+        result = agent.classify_edge_case(
+            topic_type=topic_type,
+            element_tag=element_tag,
+            surrounding_text=surrounding_text,
+            intent_summary=intent_summary,
+        )
+        return result.model_dump(mode="json")
 
     @app.get("/api/changes/presets")
     def list_change_presets() -> dict[str, Any]:

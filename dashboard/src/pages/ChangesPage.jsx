@@ -107,6 +107,9 @@ export default function ChangesPage({ onOpenTopic }) {
   const [selectedKeys, setSelectedKeys] = useState(new Set());
   const [rejectedKeys, setRejectedKeys] = useState(new Set());
   const [loading, setLoading] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiProposal, setAiProposal] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -202,6 +205,33 @@ export default function ChangesPage({ onOpenTopic }) {
     }
   };
 
+  const handleAiPropose = async (e) => {
+    if (e) e.preventDefault();
+    if (!aiPrompt.trim()) return;
+    setAiLoading(true);
+    setError("");
+    setNotice("");
+    setAiProposal(null);
+    try {
+      const proposal = await apiPostJson("/agent/propose", { prompt: aiPrompt });
+      setAiProposal(proposal);
+      if (proposal.status === "proposed" && proposal.change_yaml_draft) {
+        setYamlText(proposal.change_yaml_draft);
+        setNotice(
+          `AI proposed change draft (${proposal.mode}${proposal.fallback_used ? " fallback" : ""}). Review & click Analyze Impact.`
+        );
+      } else if (proposal.status === "blocked_hallucination") {
+        setError(proposal.error || "Proposal blocked due to unverified topic.");
+      } else if (proposal.status === "needs_clarification") {
+        setNotice("AI needs clarification before generating change.yaml.");
+      }
+    } catch (err) {
+      setError(err.message || "AI proposal failed");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const toggleSelect = (key) => {
     const next = new Set(selectedKeys);
     if (next.has(key)) next.delete(key);
@@ -211,6 +241,52 @@ export default function ChangesPage({ onOpenTopic }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* Compact AI Assistant Input */}
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ margin: 0, fontSize: 15 }}>AI Change Assistant (Proposes change.yaml only)</h2>
+          {aiProposal && (
+            <span className="badge badge-grey">
+              mode: {aiProposal.mode}
+              {aiProposal.fallback_used ? " (fallback)" : ""} • conf: {Number(aiProposal.confidence ?? 1).toFixed(2)}
+            </span>
+          )}
+        </div>
+        <form onSubmit={handleAiPropose} style={{ display: "flex", gap: 8 }}>
+          <input
+            type="text"
+            className="input"
+            style={{ flex: 1 }}
+            placeholder="Describe change in plain English, e.g. 'Deprecate NimbusX v2, move to v3, EOL Dec 31'"
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary" disabled={aiLoading || !aiPrompt.trim()}>
+            {aiLoading ? "Drafting..." : "Draft change.yaml"}
+          </button>
+        </form>
+        {aiProposal?.questions?.length > 0 && (
+          <div className="alert alert-warning" style={{ margin: 0 }}>
+            <strong>Clarifying questions:</strong>
+            <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+              {aiProposal.questions.map((q, idx) => (
+                <li key={idx}>{q}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {aiProposal?.warnings?.length > 0 && (
+          <div className="alert alert-warning" style={{ margin: 0 }}>
+            <strong>Warnings:</strong>
+            <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+              {aiProposal.warnings.map((w, idx) => (
+                <li key={idx}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
       <div className="grid-2">
         {/* Left: Change YAML Input */}
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>

@@ -6,6 +6,7 @@ import PlacementPage from "./pages/PlacementPage.jsx";
 import RefactorPage from "./pages/RefactorPage.jsx";
 import HealthPage from "./pages/HealthPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
+import BotPage from "./pages/BotPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
 
 const NAV_ITEMS = [
@@ -13,13 +14,18 @@ const NAV_ITEMS = [
   { id: "ChangesPage", label: "Changes" },
   { id: "PlacementPage", label: "Placement" },
   { id: "RefactorPage", label: "Refactor" },
+  { id: "BotPage", label: "PR Bot" },
   { id: "HealthPage", label: "Health" },
   { id: "ActivityLogPage", label: "Activity Log" },
   { id: "SettingsPage", label: "Settings" },
 ];
 
 export default function App() {
-  const [activePage, setActivePage] = useState("GraphExplorer");
+  const initialPr =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("pr") || ""
+      : "";
+  const [activePage, setActivePage] = useState(initialPr ? "BotPage" : "GraphExplorer");
   const [focusedTopicId, setFocusedTopicId] = useState("");
 
   const handleOpenTopicInGraph = (topicPath) => {
@@ -54,6 +60,7 @@ export default function App() {
           {activePage === "ChangesPage" && <ChangesPage onOpenTopic={handleOpenTopicInGraph} />}
           {activePage === "PlacementPage" && <PlacementPage />}
           {activePage === "RefactorPage" && <RefactorPage onOpenTopic={handleOpenTopicInGraph} />}
+          {activePage === "BotPage" && <BotPage initialPrNumber={initialPr} />}
           {activePage === "HealthPage" && (
             <HealthPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />
           )}

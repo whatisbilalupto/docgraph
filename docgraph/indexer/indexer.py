@@ -198,6 +198,101 @@ class RepoIndexer:
             duration_ms=duration_ms,
         )
 
+    def update_files(
+        self,
+        file_paths: list[str] | tuple[str, ...] | set[str],
+    ) -> IndexResult:
+        """Incrementally index only the specified DITA files without walking the repo."""
+        start_ns = time.perf_counter_ns()
+        normalized_targets: list[str] = []
+        seen: set[str] = set()
+        for raw_path in file_paths:
+            candidate = Path(str(raw_path).strip())
+            if not str(candidate):
+                continue
+            if candidate.is_absolute():
+                try:
+                    rel = normalize_path(candidate.resolve().relative_to(self.repo_path).as_posix())
+                except ValueError:
+                    continue
+            else:
+                rel = normalize_path(str(raw_path))
+            if not rel or rel == "." or rel.startswith(".."):
+                continue
+            if not _is_dita_path(rel):
+                continue
+            if rel not in seen:
+                seen.add(rel)
+                normalized_targets.append(rel)
+
+        normalized_targets.sort()
+        changed_set: set[str] = set()
+        deleted_set: set[str] = set()
+        parsed_topics: list[ParsedTopic] = []
+        parsed_maps: list[ParsedMap] = []
+        files_parsed: list[str] = []
+        skipped_files: list[str] = []
+        errors: list[ParseErrorInfo] = []
+
+        with GraphStore(self.db_path) as store:
+            for rel_path in normalized_targets:
+                full_path = self.repo_path / rel_path
+                if not full_path.exists() or not full_path.is_file():
+                    store.remove_file(rel_path)
+                    deleted_set.add(rel_path)
+                    continue
+
+                changed_set.add(rel_path)
+                parsed, err = safe_parse_dita_file(full_path, root_dir=self.repo_path)
+                if err is not None or parsed is None:
+                    skipped_files.append(rel_path)
+                    errors.append(
+                        err
+                        if err is not None
+                        else ParseErrorInfo(file_path=rel_path, error="Unknown parse error")
+                    )
+                    continue
+
+                files_parsed.append(rel_path)
+                if isinstance(parsed, ParsedTopic):
+                    parsed_topics.append(parsed)
+                elif isinstance(parsed, ParsedMap):
+                    parsed_maps.append(parsed)
+
+            for topic in parsed_topics:
+                store.remove_file(topic.file_path)
+                store.upsert_topic(topic)
+                store.set_file_hash(topic.file_path, topic.file_hash, doc_kind="topic")
+
+            for dita_map in parsed_maps:
+                store.remove_file(dita_map.file_path)
+                store.upsert_map(dita_map)
+                store.set_file_hash(dita_map.file_path, dita_map.file_hash, doc_kind="map")
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            store.set_state("last_indexed_at", now_iso)
+            store.set_state("repo_path", str(self.repo_path))
+            counts = store.get_counts()
+
+        duration_ms = round((time.perf_counter_ns() - start_ns) / 1_000_000, 3)
+
+        return IndexResult(
+            mode="targeted",
+            repo_path=str(self.repo_path),
+            db_path=str(self.db_path),
+            files_scanned=len(normalized_targets),
+            files_parsed=sorted(files_parsed),
+            changed_files=sorted(changed_set),
+            neighbor_files=[],
+            deleted_files=sorted(deleted_set),
+            skipped_files=sorted(skipped_files),
+            errors=errors,
+            topics_count=counts["topics"],
+            maps_count=counts["maps"],
+            edges_count=counts["edges"],
+            duration_ms=duration_ms,
+        )
+
 
 def index_repo(
     repo_path: Path | str,

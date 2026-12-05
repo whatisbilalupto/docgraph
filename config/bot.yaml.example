@@ -1,0 +1,28 @@
+# DocGraph PR Bot configuration example.
+# Copy to config/bot.yaml and provide secrets strictly via environment variables.
+
+# Placeholder GitHub App ID (replace with your GitHub App ID)
+github_app_id: 123456
+
+# Environment variable names for secrets and API tokens (never hardcode secrets!)
+webhook_secret_env: GITHUB_WEBHOOK_SECRET
+gitlab_token_env: GITLAB_TOKEN
+github_token_env: GITHUB_TOKEN
+
+# Provider API base URLs (override for GitHub Enterprise or self-hosted GitLab)
+github_api_base: https://api.github.com
+gitlab_api_base: https://gitlab.com/api/v4
+
+# Dashboard base URL used in PR comment links
+dashboard_base_url: http://localhost:5173
+
+# Guardrails and execution limits
+max_pr_files: 50
+timeout_seconds: 120
+
+# Example RBAC role mapping (allowed roles: writer, lead, admin).
+# DocGraph also falls back to config/rbac.yaml if present.
+rbac:
+  alice: writer
+  bob: lead
+  carol: admin

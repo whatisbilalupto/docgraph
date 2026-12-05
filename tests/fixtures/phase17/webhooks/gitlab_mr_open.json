@@ -1,0 +1,25 @@
+{
+  "object_kind": "merge_request",
+  "event_type": "merge_request",
+  "user": {
+    "username": "alice-writer",
+    "name": "Alice Writer"
+  },
+  "project": {
+    "id": 101,
+    "path_with_namespace": "acme/nimbusx-docs",
+    "web_url": "https://gitlab.example.com/acme/nimbusx-docs"
+  },
+  "object_attributes": {
+    "iid": 17,
+    "title": "Update NimbusX install and quickstart docs",
+    "state": "opened",
+    "action": "open",
+    "source_branch": "feat/update-install",
+    "target_branch": "main",
+    "last_commit": {
+      "id": "abc123def456"
+    },
+    "url": "https://gitlab.example.com/acme/nimbusx-docs/-/merge_requests/17"
+  }
+}

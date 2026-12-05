@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="topic_legacy" product="NimbusX" status="deprecated">
+  <title>Legacy NimbusX 2.0 Install</title>
+  <shortdesc>Deprecated installation steps for NimbusX 2.0.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="2.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="administrator"/>
+      <othermeta name="status" content="deprecated"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>This topic is deprecated. Migrate to <xref href="topic_install.dita">Installing NimbusX 3.0</xref>.</p>
+  </body>
+</topic>

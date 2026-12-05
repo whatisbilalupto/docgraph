@@ -1,35 +1,63 @@
-import React from "react";
-import { ReactFlow, Background, Controls } from "@xyflow/react";
+import React, { useState } from "react";
+import { ReactFlowProvider } from "@xyflow/react";
+import GraphExplorer from "./pages/GraphExplorer.jsx";
+import ChangesPage from "./pages/ChangesPage.jsx";
+import PlacementPage from "./pages/PlacementPage.jsx";
+import HealthPage from "./pages/HealthPage.jsx";
+import ActivityLogPage from "./pages/ActivityLogPage.jsx";
+import SettingsPage from "./pages/SettingsPage.jsx";
 
-const initialNodes = [
-  {
-    id: "docgraph-root",
-    position: { x: 120, y: 100 },
-    data: { label: "DocGraph Knowledge Graph" },
-  },
+const NAV_ITEMS = [
+  { id: "GraphExplorer", label: "Graph Explorer" },
+  { id: "ChangesPage", label: "Changes" },
+  { id: "PlacementPage", label: "Placement" },
+  { id: "HealthPage", label: "Health" },
+  { id: "ActivityLogPage", label: "Activity Log" },
+  { id: "SettingsPage", label: "Settings" },
 ];
 
-const initialEdges = [];
-
 export default function App() {
+  const [activePage, setActivePage] = useState("GraphExplorer");
+  const [focusedTopicId, setFocusedTopicId] = useState("");
+
+  const handleOpenTopicInGraph = (topicPath) => {
+    setFocusedTopicId(topicPath || "");
+    setActivePage("GraphExplorer");
+  };
+
   return (
-    <div style={{ width: "100vw", height: "100vh", fontFamily: "system-ui, sans-serif" }}>
-      <header
-        style={{
-          padding: "12px 20px",
-          borderBottom: "1px solid #e2e8f0",
-          background: "#0f172a",
-          color: "#f8fafc",
-        }}
-      >
-        <strong>DocGraph Dashboard</strong> — DITA Knowledge Graph &amp; Impact Analyzer
-      </header>
-      <div style={{ width: "100%", height: "calc(100vh - 49px)" }}>
-        <ReactFlow nodes={initialNodes} edges={initialEdges} fitView>
-          <Background />
-          <Controls />
-        </ReactFlow>
+    <ReactFlowProvider>
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand">
+            <span>DocGraph</span>
+            <span className="brand-badge">DITA Knowledge Graph</span>
+          </div>
+          <nav className="nav-tabs" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-tab ${activePage === item.id ? "active" : ""}`}
+                onClick={() => setActivePage(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </header>
+
+        <main className={`main-content ${activePage === "GraphExplorer" ? "full-bleed" : ""}`}>
+          {activePage === "GraphExplorer" && <GraphExplorer initialTopicId={focusedTopicId} />}
+          {activePage === "ChangesPage" && <ChangesPage onOpenTopic={handleOpenTopicInGraph} />}
+          {activePage === "PlacementPage" && <PlacementPage />}
+          {activePage === "HealthPage" && (
+            <HealthPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />
+          )}
+          {activePage === "ActivityLogPage" && <ActivityLogPage />}
+          {activePage === "SettingsPage" && <SettingsPage />}
+        </main>
       </div>
-    </div>
+    </ReactFlowProvider>
   );
 }

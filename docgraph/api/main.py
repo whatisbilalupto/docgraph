@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
+import json
 import os
 from pathlib import Path
+import sqlite3
 from typing import Any
+import urllib.error
+import urllib.request
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +23,8 @@ from docgraph.impact import analyze_impact
 from docgraph.intent import IntentValidationError, parse_change_dict, parse_change_yaml
 from docgraph.mcp import find_orphans as mcp_find_orphans
 from docgraph.mcp import get_topic_graph
-from docgraph.placement import compute_text_similarity, suggest_placement
+from docgraph.placement import compute_text_similarity, insert_topicref, suggest_placement
+from docgraph.placement.models import ApprovalRequiredError
 from docgraph.validator import IssueCode, validate_repo
 
 _BROKEN_LINK_CODES = {
@@ -85,6 +93,107 @@ async def _extract_intent_from_request(request: Request) -> Any:
     return parse_change_yaml(raw_text)
 
 
+def _ensure_activity_table(conn: sqlite3.Connection) -> None:
+    """Create the activity_log table if it does not exist."""
+    with conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS activity_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                action TEXT NOT NULL,
+                change_id TEXT DEFAULT '',
+                actor TEXT DEFAULT 'human',
+                approved INTEGER NOT NULL DEFAULT 1,
+                ai_suggestion TEXT DEFAULT '',
+                human_override TEXT DEFAULT '',
+                details_json TEXT DEFAULT '{}'
+            )
+            """
+        )
+
+
+def _record_activity(
+    db_path: Path,
+    *,
+    action: str,
+    change_id: str = "",
+    actor: str = "human",
+    approved: bool = True,
+    ai_suggestion: str = "",
+    human_override: str = "",
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Persist an activity log entry in SQLite and return it."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).isoformat()
+    details_str = json.dumps(details or {})
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_activity_table(conn)
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO activity_log (
+                    timestamp, action, change_id, actor, approved,
+                    ai_suggestion, human_override, details_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (ts, action, change_id, actor, 1 if approved else 0, ai_suggestion, human_override, details_str),
+            )
+            entry_id = cur.lastrowid
+        return {
+            "id": entry_id,
+            "timestamp": ts,
+            "action": action,
+            "change_id": change_id,
+            "actor": actor,
+            "approved": approved,
+            "ai_suggestion": ai_suggestion,
+            "human_override": human_override,
+            "details": details or {},
+        }
+    finally:
+        conn.close()
+
+
+def _list_activities(db_path: Path, limit: int = 200) -> list[dict[str, Any]]:
+    """Return recorded activity log entries ordered newest first."""
+    if not db_path.exists():
+        return []
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        _ensure_activity_table(conn)
+        rows = conn.execute(
+            "SELECT * FROM activity_log ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            d = dict(row)
+            try:
+                details = json.loads(d.pop("details_json", "{}") or "{}")
+            except json.JSONDecodeError:
+                details = {}
+            d["approved"] = bool(d.get("approved", 0))
+            d["details"] = details
+            results.append(d)
+        return results
+    finally:
+        conn.close()
+
+
+_DEFAULT_LLM_SETTINGS: dict[str, Any] = {
+    "provider": "ollama",
+    "base_url": "http://localhost:11434/v1",
+    "model": "llama3.1",
+    "temperature": 0.1,
+    "api_key": "",
+}
+
+
 def create_app(
     repo_path: Path | str | None = None,
     db_path: Path | str | None = None,
@@ -127,7 +236,10 @@ def create_app(
                 status=status or None,
             )
             total = len(all_topics)
-            sliced = all_topics[offset : offset + limit]
+            sliced = [
+                {**t, "key": t.get("key") or t.get("node_key", "")}
+                for t in all_topics[offset : offset + limit]
+            ]
             return {"total": total, "topics": sliced}
         finally:
             store.close()
@@ -137,44 +249,68 @@ def create_app(
         topic_id: str | None = Query(default=None),
         hops: int = Query(default=2, ge=0, le=10),
         direction: str = Query(default="both"),
-        limit: int = Query(default=200, ge=1, le=1000),
+        product: str | None = Query(default=None),
+        version: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        edge_type: str | None = Query(default=None),
+        limit: int = Query(default=200, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         if topic_id and topic_id.strip():
-            return get_topic_graph(
+            result = get_topic_graph(
                 topic_id.strip(),
                 repo_path=resolved_repo,
                 db_path=resolved_db,
                 hops=hops,
                 direction=direction,
             )
+            if edge_type and edge_type.strip():
+                et = edge_type.strip()
+                result["edges"] = [e for e in result.get("edges", []) if e.get("edge_type") == et]
+            return result
 
         store = _get_store()
         try:
-            topics = store.get_topics()[:limit]
-            remaining = max(0, limit - len(topics))
-            maps = store.get_maps()[:remaining] if remaining > 0 else []
+            topics = store.get_topics(
+                product=product or None,
+                version=version or None,
+                status=status or None,
+            )
+            maps = (
+                store.get_maps(
+                    product=product or None,
+                    version=version or None,
+                )
+                if not status
+                else []
+            )
 
-            nodes: list[dict[str, Any]] = []
-            node_keys: set[str] = set()
-
+            all_nodes: list[dict[str, Any]] = []
             for t in topics:
-                node_keys.add(t["key"])
-                nodes.append({"node_type": "topic", **t})
+                nk = t.get("node_key") or t.get("key", "")
+                all_nodes.append({"node_type": "topic", "key": nk, **t})
             for m in maps:
-                node_keys.add(m["key"])
-                nodes.append({"node_type": "map", **m})
+                nk = m.get("node_key") or m.get("key", "")
+                all_nodes.append({"node_type": "map", "key": nk, **m})
 
-            all_edges = store.get_edges()
+            total_nodes = len(all_nodes)
+            paged_nodes = all_nodes[offset : offset + limit]
+            node_keys = {n["node_key"] for n in paged_nodes if "node_key" in n}
+
+            all_edges = store.get_edges(edge_type=edge_type.strip() if edge_type and edge_type.strip() else None)
             edges = [
                 e
                 for e in all_edges
-                if e.get("source_key") in node_keys and e.get("target_key") in node_keys
+                if e.get("source") in node_keys and e.get("target") in node_keys
             ]
 
             return {
                 "start_keys": [],
                 "visited_keys": sorted(node_keys),
-                "nodes": nodes,
+                "total_nodes": total_nodes,
+                "limit": limit,
+                "offset": offset,
+                "nodes": paged_nodes,
                 "edges": edges,
             }
         finally:
@@ -280,7 +416,23 @@ def create_app(
             create_pr=create_pr,
             approve_conref_sources=approve_conref_sources,
         )
-        return JSONResponse(status_code=200, content=result.to_dict())
+        result_dict = result.to_dict()
+        if not dry_run:
+            _record_activity(
+                resolved_db,
+                action="apply_change",
+                change_id=intent.change_id,
+                actor=str(payload.get("actor", "human")),
+                approved=True,
+                ai_suggestion=f"{intent.change_type} ({report.total_impacted} impacted)",
+                human_override=str(payload.get("human_override", "") or ""),
+                details={
+                    "dry_run": dry_run,
+                    "prs": [p.get("branch_name") for p in result_dict.get("prs", [])],
+                    "counts": result_dict.get("counts", {}),
+                },
+            )
+        return JSONResponse(status_code=200, content=result_dict)
 
     @app.get("/api/health")
     def get_health() -> dict[str, Any]:
@@ -315,8 +467,8 @@ def create_app(
                     if sim > 0.85:
                         duplicates.append(
                             {
-                                "topic_a": t1.get("key"),
-                                "topic_b": t2.get("key"),
+                                "topic_a": t1.get("node_key") or t1.get("key"),
+                                "topic_b": t2.get("node_key") or t2.get("key"),
                                 "similarity": round(sim, 4),
                             }
                         )
@@ -325,18 +477,20 @@ def create_app(
             keyref_edges = store.get_edges(edge_type="KEYREFS")
             referenced_keys: set[str] = set()
             for edge in keyref_edges:
-                target = edge.get("target_key") or ""
+                target = edge.get("target") or edge.get("target_key") or ""
                 if target:
                     referenced_keys.add(target)
                 meta = edge.get("metadata") or {}
-                if isinstance(meta, dict) and meta.get("keyname"):
-                    referenced_keys.add(str(meta["keyname"]))
+                if isinstance(meta, dict):
+                    kn = meta.get("key_name") or meta.get("keyname")
+                    if kn:
+                        referenced_keys.add(str(kn))
 
             unused_keys = [
                 k
                 for k in all_keys
-                if k.get("keyname") not in referenced_keys
-                and f"key:{k.get('keyname')}" not in referenced_keys
+                if (k.get("key_name") or k.get("keyname")) not in referenced_keys
+                and f"key:{k.get('key_name') or k.get('keyname')}" not in referenced_keys
             ]
 
             return {
@@ -364,6 +518,228 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         finally:
             store.close()
+
+    @app.post("/api/placement/upload")
+    async def post_placement_upload(request: Request) -> dict[str, Any]:
+        content_type = (request.headers.get("content-type") or "").lower()
+        filename = "uploaded-topic.dita"
+        raw_bytes: bytes = b""
+
+        if "multipart/form-data" in content_type:
+            raw_ct = request.headers.get("content-type") or ""
+            raw_body = await request.body()
+            msg = BytesParser(policy=email_default_policy).parsebytes(
+                f"Content-Type: {raw_ct}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + raw_body
+            )
+            found_part = None
+            for part in msg.iter_parts():
+                if part.get_param("name", header="content-disposition") == "file":
+                    found_part = part
+                    break
+            if found_part is None:
+                raise HTTPException(status_code=400, detail="Missing 'file' upload in multipart form.")
+            filename = found_part.get_filename() or filename
+            payload_bytes = found_part.get_payload(decode=True)
+            if payload_bytes is None:
+                text_payload = found_part.get_content()
+                raw_bytes = text_payload.encode("utf-8") if isinstance(text_payload, str) else bytes(text_payload)
+            else:
+                raw_bytes = payload_bytes
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid request body: {exc}") from exc
+            if not isinstance(body, dict) or "content" not in body:
+                raise HTTPException(status_code=400, detail="JSON body must include 'filename' and 'content'.")
+            filename = str(body.get("filename") or filename)
+            raw_bytes = str(body.get("content") or "").encode("utf-8")
+
+        safe_name = Path(filename).name.strip() or "uploaded-topic.dita"
+        if not safe_name.endswith((".dita", ".xml")):
+            safe_name = f"{safe_name}.dita"
+
+        staging_dir = resolved_repo / ".docgraph" / "staging"
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        target_path = staging_dir / safe_name
+        target_path.write_bytes(raw_bytes)
+
+        store = _get_store()
+        try:
+            proposal = suggest_placement(store, target_path, repo_path=resolved_repo)
+            return proposal.to_dict()
+        finally:
+            store.close()
+
+    @app.post("/api/placement/insert")
+    async def post_placement_insert(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        if payload.get("approval") is not True:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Human approval required (approval=true)"},
+            )
+
+        new_topic = str(payload.get("new_topic") or payload.get("new_topic_path") or "").strip()
+        map_file = str(payload.get("map_file") or payload.get("map_file_path") or "").strip()
+        insert_after = str(payload.get("insert_after") or "").strip() or None
+
+        if not new_topic or not map_file:
+            raise HTTPException(status_code=400, detail="'new_topic' and 'map_file' are required.")
+
+        try:
+            res = insert_topicref(
+                resolved_repo,
+                new_topic,
+                map_file,
+                insert_after=insert_after,
+                approved=True,
+            )
+        except ApprovalRequiredError as exc:
+            return JSONResponse(status_code=403, content={"detail": str(exc)})
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        res_dict = res.model_dump(mode="json")
+        res_dict["map_file"] = res.map_file_path
+
+        _record_activity(
+            resolved_db,
+            action="insert_topicref",
+            change_id=str(payload.get("change_id") or ""),
+            actor=str(payload.get("actor") or "human"),
+            approved=True,
+            ai_suggestion=f"Insert {res.topic_file_path} into {res.map_file_path}"
+            + (f" after {res.insert_after_file}" if res.insert_after_file else ""),
+            human_override=str(payload.get("human_override") or ""),
+            details=res_dict,
+        )
+        return JSONResponse(status_code=200, content=res_dict)
+
+    @app.get("/api/activity")
+    def get_activity(limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
+        entries = _list_activities(resolved_db, limit=limit)
+        return {"activities": entries, "total": len(entries)}
+
+    @app.post("/api/activity")
+    async def post_activity(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        entry = _record_activity(
+            resolved_db,
+            action=str(payload.get("action") or "manual_note"),
+            change_id=str(payload.get("change_id") or ""),
+            actor=str(payload.get("actor") or "human"),
+            approved=bool(payload.get("approved", False)),
+            ai_suggestion=str(payload.get("ai_suggestion") or ""),
+            human_override=str(payload.get("human_override") or ""),
+            details=payload.get("details") if isinstance(payload.get("details"), dict) else {},
+        )
+        return JSONResponse(status_code=201, content=entry)
+
+    @app.get("/api/settings/llm")
+    def get_llm_settings() -> dict[str, Any]:
+        store = _get_store()
+        try:
+            raw = store.get_state("llm_settings")
+            if not raw:
+                return dict(_DEFAULT_LLM_SETTINGS)
+            try:
+                parsed = json.loads(raw)
+                return {**_DEFAULT_LLM_SETTINGS, **parsed}
+            except json.JSONDecodeError:
+                return dict(_DEFAULT_LLM_SETTINGS)
+        finally:
+            store.close()
+
+    @app.post("/api/settings/llm")
+    async def post_llm_settings(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        settings = {
+            "provider": str(payload.get("provider") or _DEFAULT_LLM_SETTINGS["provider"]),
+            "base_url": str(payload.get("base_url") or ""),
+            "model": str(payload.get("model") or ""),
+            "temperature": float(payload.get("temperature", 0.1)),
+            "api_key": str(payload.get("api_key") or ""),
+        }
+        store = _get_store()
+        try:
+            store.set_state("llm_settings", json.dumps(settings))
+        finally:
+            store.close()
+        return {"saved": True, "settings": settings}
+
+    @app.post("/api/settings/llm/test")
+    async def test_llm_settings(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        provider = str((payload or {}).get("provider") or "ollama")
+        base_url = str((payload or {}).get("base_url") or "").rstrip("/")
+
+        if provider == "rule_based":
+            return {"ok": True, "provider": provider, "message": "Rule-based mode active (offline, deterministic)."}
+        if not base_url:
+            return {"ok": False, "provider": provider, "message": "Base URL is required to test connection."}
+
+        probe_url = f"{base_url}/models" if not base_url.endswith("/models") else base_url
+        req = urllib.request.Request(probe_url, method="GET")
+        api_key = str((payload or {}).get("api_key") or "").strip()
+        if api_key:
+            req.add_header("Authorization", f"Bearer {api_key}")
+        try:
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                return {"ok": resp.status < 400, "provider": provider, "message": f"Connected ({resp.status}) to {probe_url}"}
+        except urllib.error.HTTPError as exc:
+            return {"ok": exc.code in (401, 403), "provider": provider, "message": f"HTTP {exc.code} from {probe_url}"}
+        except Exception as exc:
+            return {"ok": False, "provider": provider, "message": f"Connection failed: {exc}"}
+
+    @app.get("/api/changes/presets")
+    def list_change_presets() -> dict[str, Any]:
+        presets: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        for base in [resolved_repo, Path("examples")]:
+            if not base.exists():
+                continue
+            for yaml_file in sorted(base.glob("*.y*ml")):
+                try:
+                    text = yaml_file.read_text(encoding="utf-8")
+                    intent = parse_change_yaml(text)
+                    if intent.change_id in seen_ids:
+                        continue
+                    seen_ids.add(intent.change_id)
+                    presets.append(
+                        {
+                            "change_id": intent.change_id,
+                            "type": intent.change_type,
+                            "filename": yaml_file.name,
+                            "yaml": text,
+                        }
+                    )
+                except Exception:
+                    continue
+        return {"presets": presets}
 
     return app
 

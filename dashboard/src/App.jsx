@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import GraphExplorer from "./pages/GraphExplorer.jsx";
 import ChangesPage from "./pages/ChangesPage.jsx";
 import PlacementPage from "./pages/PlacementPage.jsx";
+import RefactorPage from "./pages/RefactorPage.jsx";
 import HealthPage from "./pages/HealthPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
@@ -11,6 +12,7 @@ const NAV_ITEMS = [
   { id: "GraphExplorer", label: "Graph Explorer" },
   { id: "ChangesPage", label: "Changes" },
   { id: "PlacementPage", label: "Placement" },
+  { id: "RefactorPage", label: "Refactor" },
   { id: "HealthPage", label: "Health" },
   { id: "ActivityLogPage", label: "Activity Log" },
   { id: "SettingsPage", label: "Settings" },
@@ -51,6 +53,7 @@ export default function App() {
           {activePage === "GraphExplorer" && <GraphExplorer initialTopicId={focusedTopicId} />}
           {activePage === "ChangesPage" && <ChangesPage onOpenTopic={handleOpenTopicInGraph} />}
           {activePage === "PlacementPage" && <PlacementPage />}
+          {activePage === "RefactorPage" && <RefactorPage onOpenTopic={handleOpenTopicInGraph} />}
           {activePage === "HealthPage" && (
             <HealthPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />
           )}

@@ -1,0 +1,20 @@
+source_topic: huge-topic.dita
+targets:
+  - target_file: topic-A.dita
+    topic_id: topic_a
+    title: "NimbusX Administration Part A"
+    section_ids:
+      - sec-1
+      - sec-2
+      - sec-3
+      - sec-4
+      - sec-5
+  - target_file: topic-B.dita
+    topic_id: topic_b
+    title: "NimbusX Administration Part B"
+    section_ids:
+      - sec-6
+      - sec-7
+      - sec-8
+      - sec-9
+      - sec-10

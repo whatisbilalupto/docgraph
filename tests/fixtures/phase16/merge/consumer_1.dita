@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="consumer_1">
+  <title>Cluster Deployment Checklist</title>
+  <prolog>
+    <metadata>
+      <prodinfo><prodname>NimbusX</prodname><vrmlist><vrm version="3.0"/></vrmlist></prodinfo>
+      <audience type="admin"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>First review <xref href="duplicate-B.dita">Cluster Networking</xref>.</p>
+    <p>Verify TLS ports as described in <xref href="duplicate-B.dita">Networking Setup</xref>.</p>
+  </body>
+</topic>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="huge_topic">
+  <title>NimbusX Huge Administration Reference</title>
+  <shortdesc>Comprehensive NimbusX 3.0 administration procedures and settings.</shortdesc>
+  <prolog>
+    <author>Docs Team</author>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="admin"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <section id="sec-1">
+      <title>Section 1: Cluster Prerequisites</title>
+      <p>Verify hardware, DNS, and TLS certificates before configuring NimbusX 3.0.</p>
+    </section>
+    <section id="sec-2">
+      <title>Section 2: Identity Provider Setup</title>
+      <p>Configure SAML 2.0 or OIDC identity providers for NimbusX administrators.</p>
+    </section>
+    <section id="sec-3">
+      <title>Section 3: Shared Compliance Notice</title>
+      <p>All NimbusX 3.0 control-plane nodes must enable FIPS-compliant audit logging.</p>
+    </section>
+    <section id="sec-4">
+      <title>Section 4: Role-Based Access Control</title>
+      <p>Assign least-privilege roles to operators, auditors, and technical writers.</p>
+    </section>
+    <section id="sec-5">
+      <title>Section 5: Storage Pool Provisioning</title>
+      <p>Attach NVMe storage tiers and set replication factors for state volumes.</p>
+    </section>
+    <section id="sec-6">
+      <title>Section 6: Network Ingress Rules</title>
+      <p>Restrict administrative ports to the management subnet and bastion hosts.</p>
+    </section>
+    <section id="sec-7">
+      <title>Section 7: Snapshot Retention Policies</title>
+      <p>Schedule automated hourly snapshots and configure offsite S3 retention windows.</p>
+    </section>
+    <section id="sec-8">
+      <title>Section 8: Telemetry Exporters</title>
+      <p>Enable OpenTelemetry metrics and forward traces to your observability stack.</p>
+    </section>
+    <section id="sec-9">
+      <title>Section 9: Rolling Upgrades</title>
+      <p>Drain worker nodes sequentially to perform zero-downtime patch upgrades.</p>
+    </section>
+    <section id="sec-10">
+      <title>Section 10: Disaster Recovery Drills</title>
+      <p>Run quarterly failover simulations and verify recovery point objectives.</p>
+    </section>
+  </body>
+</topic>

@@ -1,0 +1,4 @@
+source_topics:
+  - duplicate-B.dita
+target_topic: duplicate-A.dita
+redirect: true

@@ -31,6 +31,12 @@ from docgraph.mcp import find_orphans as mcp_find_orphans
 from docgraph.mcp import get_topic_graph
 from docgraph.placement import compute_text_similarity, insert_topicref, suggest_placement
 from docgraph.placement.models import ApprovalRequiredError
+from docgraph.refactor import (
+    InvalidSplitPlanError,
+    MergeBlockedError,
+    merge_topics,
+    split_topic,
+)
 from docgraph.validator import IssueCode, validate_repo
 
 _BROKEN_LINK_CODES = {
@@ -797,6 +803,162 @@ def create_app(
                 except Exception:
                     continue
         return {"presets": presets}
+
+    def _authorize_refactor(payload: dict[str, Any], request: Request) -> JSONResponse | None:
+        if payload.get("approval") is not True:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Human approval required (approval=true)"},
+            )
+        role = str(
+            payload.get("role") or request.headers.get("x-docgraph-role") or "lead"
+        ).strip().lower()
+        if role not in {"lead", "admin"}:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Lead approval required for split/merge"},
+            )
+        return None
+
+    @app.post("/api/split")
+    async def post_split(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        auth_err = _authorize_refactor(payload, request)
+        if auth_err is not None:
+            return auth_err
+
+        raw_plan = payload.get("plan")
+        if raw_plan is None:
+            raw_plan = payload.get("plan_yaml") if payload.get("plan_yaml") is not None else payload.get("yaml")
+        if raw_plan is None and any(
+            k in payload for k in ("targets", "new_topics", "source_topic")
+        ):
+            raw_plan = payload
+        if raw_plan is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Request body must include 'plan' (object or YAML) or 'plan_yaml'.",
+            )
+
+        dry_run = bool(payload.get("dry_run", False))
+        create_pr = bool(payload.get("create_pr", True))
+        source_topic = payload.get("source_topic")
+        source_override = str(source_topic).strip() if isinstance(source_topic, str) and source_topic.strip() else None
+
+        try:
+            result = split_topic(
+                resolved_repo,
+                raw_plan,
+                source_topic=source_override,
+                dry_run=dry_run,
+                approved=True,
+                create_pr=create_pr,
+            )
+        except ApprovalRequiredError as exc:
+            return JSONResponse(status_code=403, content={"detail": str(exc)})
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (InvalidSplitPlanError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result_dict = result.to_dict()
+        if not dry_run:
+            _record_activity(
+                resolved_db,
+                action="split_topic",
+                change_id=f"split-{Path(result.source_topic).stem}",
+                actor=str(payload.get("actor") or payload.get("role") or "lead"),
+                approved=True,
+                ai_suggestion=f"Split {result.source_topic} into {len(result.new_topics)} topics",
+                human_override=str(payload.get("human_override") or ""),
+                details={
+                    "source_topic": result.source_topic,
+                    "new_topics": [t["file_path"] for t in result_dict.get("new_topics", [])],
+                    "prs": [p.get("branch_name") for p in result_dict.get("prs", [])],
+                },
+            )
+        return JSONResponse(status_code=200, content=result_dict)
+
+    @app.post("/api/merge")
+    async def post_merge(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        auth_err = _authorize_refactor(payload, request)
+        if auth_err is not None:
+            return auth_err
+
+        raw_plan = payload.get("plan")
+        if raw_plan is None:
+            raw_plan = payload.get("plan_yaml") if payload.get("plan_yaml") is not None else payload.get("yaml")
+        if raw_plan is None and any(
+            k in payload for k in ("canonical_topic", "deprecated_topics")
+        ):
+            raw_plan = payload
+        if raw_plan is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Request body must include 'plan' (object or YAML) or 'plan_yaml'.",
+            )
+
+        dry_run = bool(payload.get("dry_run", False))
+        create_pr = bool(payload.get("create_pr", True))
+
+        try:
+            result = merge_topics(
+                resolved_repo,
+                raw_plan,
+                dry_run=dry_run,
+                approved=True,
+                create_pr=create_pr,
+            )
+        except ApprovalRequiredError as exc:
+            return JSONResponse(status_code=403, content={"detail": str(exc)})
+        except MergeBlockedError as exc:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": str(exc),
+                    "blocked": True,
+                    "missing_conrefs": exc.missing_conrefs,
+                },
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result_dict = result.to_dict()
+        if not dry_run:
+            _record_activity(
+                resolved_db,
+                action="merge_topics",
+                change_id=f"merge-{Path(result.canonical_topic).stem}",
+                actor=str(payload.get("actor") or payload.get("role") or "lead"),
+                approved=True,
+                ai_suggestion=(
+                    f"Merge {len(result.deprecated_topics)} topic(s) into {result.canonical_topic}"
+                ),
+                human_override=str(payload.get("human_override") or ""),
+                details={
+                    "canonical_topic": result.canonical_topic,
+                    "deprecated_topics": result.deprecated_topics,
+                    "prs": [p.get("branch_name") for p in result_dict.get("prs", [])],
+                },
+            )
+        return JSONResponse(status_code=200, content=result_dict)
 
     return app
 

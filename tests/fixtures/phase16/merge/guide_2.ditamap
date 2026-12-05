@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="guide_2" title="NimbusX Cluster Guide 2">
+  <topicmeta>
+    <prodinfo>
+      <prodname>NimbusX</prodname>
+      <vrmlist><vrm version="3.0"/></vrmlist>
+    </prodinfo>
+  </topicmeta>
+  <topicref href="duplicate-B.dita"/>
+  <topicref href="consumer_4.dita"/>
+  <topicref href="consumer_5.dita"/>
+</map>

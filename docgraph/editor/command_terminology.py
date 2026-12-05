@@ -11,8 +11,10 @@ from lxml import etree
 from docgraph.editor.deprecation import (
     _discover_repo_files,
     _localname,
+    _prepare_baseline_hashes,
     _safe_parse_xml,
     _serialize_xml,
+    _write_verified_xml,
 )
 from docgraph.editor.git_pr import create_pr_batches, plan_pr_batches
 from docgraph.editor.models import (
@@ -139,6 +141,7 @@ def _apply_keydef_updates(
     report: ImpactReport,
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> tuple[list[FixedKeydef], list[str]]:
     """Update each impacted <keydef> once in its .ditamap file."""
     by_map: dict[str, list[ImpactedKeydef]] = {}
@@ -244,7 +247,7 @@ def _apply_keydef_updates(
             if new_bytes != original_bytes:
                 modified_maps.append(map_fp)
                 if not dry_run:
-                    full_path.write_bytes(new_bytes)
+                    _write_verified_xml(repo, map_fp, new_bytes, baseline_hashes)
 
     return (fixed_keydefs, modified_maps)
 
@@ -333,6 +336,7 @@ def _edit_topic_safely(
     intent: ChangeIntent,
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> tuple[bool, list[FixedOccurrence]]:
     """Safely update command/terminology occurrences in a single topic XML file."""
     full_path = repo / file_path
@@ -358,7 +362,7 @@ def _edit_topic_safely(
         return (False, [])
 
     if not dry_run:
-        full_path.write_bytes(new_bytes)
+        _write_verified_xml(repo, file_path, new_bytes, baseline_hashes)
     return (True, occurrences)
 
 
@@ -491,6 +495,7 @@ def apply_command_terminology_change(
     max_pr_files: int = 50,
     report_path: Path | str | None = None,
     base_branch: str | None = None,
+    expected_hashes: dict[str, str] | None = None,
 ) -> ApplyResult:
     """Apply command_change or terminology_change safely to a DITA repository."""
     if intent.type not in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE):
@@ -502,7 +507,13 @@ def apply_command_terminology_change(
     if not repo.exists() or not repo.is_dir():
         raise FileNotFoundError(f"Repository path does not exist or is not a directory: '{repo}'")
 
-    all_dita_files, _ = _discover_repo_files(repo)
+    all_dita_files, all_map_files = _discover_repo_files(repo)
+    baseline_hashes = _prepare_baseline_hashes(
+        repo=repo,
+        paths=[*all_dita_files, *all_map_files],
+        expected_hashes=expected_hashes,
+        dry_run=dry_run,
+    )
 
     excluded_set = {
         normalize_path(str(entry.get("file_path") or ""))
@@ -519,6 +530,7 @@ def apply_command_terminology_change(
         intent=intent,
         report=report,
         dry_run=dry_run,
+        baseline_hashes=baseline_hashes,
     )
     modified_files.extend(modified_maps)
 
@@ -563,7 +575,13 @@ def apply_command_terminology_change(
     fixed_conref_sources: list[str] = []
 
     for fp in sorted(auto_fixable_files):
-        changed, occs = _edit_topic_safely(repo, fp, intent, dry_run=dry_run)
+        changed, occs = _edit_topic_safely(
+            repo,
+            fp,
+            intent,
+            dry_run=dry_run,
+            baseline_hashes=baseline_hashes,
+        )
         if changed:
             modified_files.append(fp)
             fixed_occurrences.extend(occs)
@@ -573,7 +591,13 @@ def apply_command_terminology_change(
             if src_fp in seen_targets or src_fp in conref_consumer_files:
                 continue
             seen_targets.add(src_fp)
-            changed, occs = _edit_topic_safely(repo, src_fp, intent, dry_run=dry_run)
+            changed, occs = _edit_topic_safely(
+                repo,
+                src_fp,
+                intent,
+                dry_run=dry_run,
+                baseline_hashes=baseline_hashes,
+            )
             if changed:
                 modified_files.append(src_fp)
                 fixed_conref_sources.append(src_fp)

@@ -18,6 +18,12 @@ from docgraph.impact.engine import _is_error_element
 from docgraph.impact.models import ImpactClassification, ImpactReport
 from docgraph.intent.models import ChangeIntent
 from docgraph.parser.dita_parser import TOPICREF_TAGS, extract_conref_parts
+from docgraph.validator.safety import (
+    capture_file_hashes,
+    compute_sha256,
+    normalize_expected_hashes,
+    verify_file_hashes,
+)
 
 _IGNORED_DIRS: frozenset[str] = frozenset(
     {".git", ".venv", "venv", "node_modules", "__pycache__", ".docgraph", ".pytest_cache"}
@@ -101,6 +107,39 @@ def _serialize_xml(tree: etree._ElementTree) -> bytes:
     if not raw.endswith(b"\n"):
         raw += b"\n"
     return raw
+
+
+def _prepare_baseline_hashes(
+    repo: Path,
+    paths: Iterable[str],
+    expected_hashes: dict[str, str] | None,
+    *,
+    dry_run: bool,
+) -> dict[str, str]:
+    """Capture pre-edit SHA-256 hashes and validate optional expected_hashes before writing."""
+    baseline = capture_file_hashes(paths, root_dir=repo)
+    if expected_hashes is not None:
+        norm_expected = normalize_expected_hashes(expected_hashes, root_dir=repo)
+        if not dry_run:
+            verify_file_hashes(norm_expected, root_dir=repo)
+        baseline.update(norm_expected)
+    return baseline
+
+
+def _write_verified_xml(
+    repo: Path,
+    rel_path: str,
+    new_bytes: bytes,
+    baseline_hashes: dict[str, str] | None,
+) -> None:
+    """Verify file SHA-256 immediately before writing XML bytes, then update tracked hash."""
+    norm_rel = normalize_path(rel_path)
+    if baseline_hashes is not None and norm_rel in baseline_hashes:
+        verify_file_hashes({norm_rel: baseline_hashes[norm_rel]}, root_dir=repo)
+    full_path = repo / norm_rel
+    full_path.write_bytes(new_bytes)
+    if baseline_hashes is not None:
+        baseline_hashes[norm_rel] = compute_sha256(full_path)
 
 
 def _find_child(parent: etree._Element, localname: str) -> etree._Element | None:
@@ -382,6 +421,7 @@ def _edit_deprecated_topic(
     replacement_title: str | None,
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> bool:
     """Apply Mode B deprecation metadata and warning banner to a single topic.
 
@@ -462,7 +502,7 @@ def _edit_deprecated_topic(
         return False
 
     if not dry_run:
-        full_path.write_bytes(new_bytes)
+        _write_verified_xml(repo, dep_fp, new_bytes, baseline_hashes)
     return True
 
 
@@ -472,6 +512,7 @@ def _clean_active_map(
     deprecated_set: set[str],
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> bool:
     """Remove <topicref> entries targeting deprecated files from an active map.
 
@@ -522,7 +563,7 @@ def _clean_active_map(
         return False
 
     if not dry_run:
-        full_path.write_bytes(new_bytes)
+        _write_verified_xml(repo, map_fp, new_bytes, baseline_hashes)
     return True
 
 
@@ -558,6 +599,7 @@ def _create_or_update_archive_map(
     deprecated_files: list[str],
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> tuple[bool, bool]:
     """Create or update archive-{version}.ditamap with topicrefs to deprecated_files.
 
@@ -640,7 +682,7 @@ def _create_or_update_archive_map(
 
     if not dry_run:
         archive_abs.parent.mkdir(parents=True, exist_ok=True)
-        archive_abs.write_bytes(raw_out)
+        _write_verified_xml(repo, archive_map_rel, raw_out, baseline_hashes)
     return (existed_before, True)
 
 
@@ -655,6 +697,7 @@ def _scan_conrefs_and_fix_xrefs(
     replacement_by_deprecated: dict[str, str],
     *,
     dry_run: bool,
+    baseline_hashes: dict[str, str] | None = None,
 ) -> tuple[list[FixedXref], list[FlaggedConref], list[str]]:
     """Scan all DITA topics to flag conrefs (never auto-fixed) and fix eligible xrefs."""
     impacted_set = {normalize_path(item.file_path) for item in report.impacted_topics}
@@ -767,7 +810,7 @@ def _scan_conrefs_and_fix_xrefs(
                 fixed_xrefs.extend(file_xrefs_fixed)
                 modified_xref_files.append(dita_fp)
                 if not dry_run:
-                    full_path.write_bytes(new_bytes)
+                    _write_verified_xml(repo, dita_fp, new_bytes, baseline_hashes)
 
     # Ensure any conref_flagged item from ImpactReport not yet represented is still recorded.
     for item in report.impacted_topics:
@@ -902,6 +945,7 @@ def apply_deprecation_mode_b(
     max_pr_files: int = 50,
     report_path: Path | str | None = None,
     base_branch: str | None = None,
+    expected_hashes: dict[str, str] | None = None,
 ) -> ApplyResult:
     """Apply Deprecation Mode B changes safely to a DITA repository.
 
@@ -918,6 +962,12 @@ def apply_deprecation_mode_b(
         raise FileNotFoundError(f"Repository path does not exist or is not a directory: '{repo}'")
 
     all_dita_files, all_map_files = _discover_repo_files(repo)
+    baseline_hashes = _prepare_baseline_hashes(
+        repo=repo,
+        paths=[*all_dita_files, *all_map_files],
+        expected_hashes=expected_hashes,
+        dry_run=dry_run,
+    )
 
     # Identify deprecated, keep-as-is, and excluded sets from ImpactReport
     deprecated_files: list[str] = []
@@ -971,6 +1021,7 @@ def apply_deprecation_mode_b(
             replacement_fp=rep_fp,
             replacement_title=rep_title,
             dry_run=dry_run,
+            baseline_hashes=baseline_hashes,
         )
         if changed:
             modified_files.append(dep_fp)
@@ -984,7 +1035,13 @@ def apply_deprecation_mode_b(
     cleaned_maps: list[str] = []
     if deprecated_set:
         for map_fp in active_maps:
-            if _clean_active_map(repo, map_fp, deprecated_set, dry_run=dry_run):
+            if _clean_active_map(
+                repo,
+                map_fp,
+                deprecated_set,
+                dry_run=dry_run,
+                baseline_hashes=baseline_hashes,
+            ):
                 cleaned_maps.append(map_fp)
                 modified_files.append(map_fp)
 
@@ -1001,6 +1058,7 @@ def apply_deprecation_mode_b(
             intent=intent,
             deprecated_files=deprecated_files,
             dry_run=dry_run,
+            baseline_hashes=baseline_hashes,
         )
         if archive_changed:
             if existed_before:
@@ -1019,6 +1077,7 @@ def apply_deprecation_mode_b(
         excluded_set=excluded_set,
         replacement_by_deprecated=replacement_by_deprecated,
         dry_run=dry_run,
+        baseline_hashes=baseline_hashes,
     )
     for fp in xref_modified_files:
         if fp not in modified_files:

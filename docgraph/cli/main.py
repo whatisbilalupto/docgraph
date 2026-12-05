@@ -24,6 +24,7 @@ from docgraph.placement import (
     insert_topicref,
     suggest_placement,
 )
+from docgraph.validator import ConcurrentEditError, validate_repo
 
 app = typer.Typer(
     name="docgraph",
@@ -420,7 +421,7 @@ def apply(
             create_pr=not no_pr,
             approve_conref_sources=approve_conrefs,
         )
-    except NotImplementedError as exc:
+    except (NotImplementedError, ConcurrentEditError) as exc:
         typer.echo(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -690,6 +691,67 @@ def placement(
 
     status_label = "Inserted" if insert_res.inserted else "Skipped"
     typer.echo(f"{status_label}: {insert_res.message}")
+
+
+@app.command()
+def validate(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the validation report as JSON to stdout.",
+    ),
+) -> None:
+    """Validate DITA XML well-formedness, xrefs, active maps, keyrefs, and conrefs."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    if db is not None:
+        if not db.exists():
+            typer.echo(f"Error: Graph database not found at '{db}'.")
+            raise typer.Exit(code=1)
+        with GraphStore(db) as store:
+            report = validate_repo(repo_path=repo, store=store)
+    else:
+        repo_db = repo / ".docgraph" / "docgraph.db"
+        if repo_db.exists():
+            with GraphStore(repo_db) as store:
+                report = validate_repo(repo_path=repo, store=store)
+        else:
+            report = validate_repo(repo_path=repo, store=None)
+
+    if json_output:
+        typer.echo(report.to_json())
+    else:
+        status_label = "VALID" if report.valid else "INVALID"
+        typer.echo(
+            f"Validation [{status_label}] repo={report.repo_path} "
+            f"files_checked={report.files_checked} "
+            f"errors={report.summary.get('errors', 0)} "
+            f"warnings={report.summary.get('warnings', 0)} "
+            f"total_issues={report.summary.get('total', len(report.issues))}"
+        )
+        for issue in report.issues:
+            loc = f"{issue.file_path}:{issue.line}" if issue.line else issue.file_path
+            target_info = f" (target={issue.target})" if issue.target else ""
+            typer.echo(
+                f"  - [{issue.severity.value.upper()}] {issue.code} "
+                f"at {loc}{target_info}: {issue.message}"
+            )
+
+    if not report.valid:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

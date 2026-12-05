@@ -44,6 +44,7 @@ def apply_change(
     max_pr_files: int = 50,
     report_path: Path | str | None = None,
     base_branch: str | None = None,
+    expected_hashes: dict[str, str] | None = None,
 ) -> ApplyResult:
     """Dispatch a validated ChangeIntent and ImpactReport to the appropriate safe editor."""
     if intent.type == ChangeType.DEPRECATE:
@@ -56,6 +57,7 @@ def apply_change(
             max_pr_files=max_pr_files,
             report_path=report_path,
             base_branch=base_branch,
+            expected_hashes=expected_hashes,
         )
 
     if intent.type in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE):
@@ -69,6 +71,7 @@ def apply_change(
             max_pr_files=max_pr_files,
             report_path=report_path,
             base_branch=base_branch,
+            expected_hashes=expected_hashes,
         )
 
     raise NotImplementedError(

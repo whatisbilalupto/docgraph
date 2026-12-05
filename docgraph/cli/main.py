@@ -17,6 +17,13 @@ from docgraph.impact import analyze_impact
 from docgraph.indexer import index_repo
 from docgraph.intent import ChangeIntent, IntentValidationError, parse_change_yaml, parse_jira_ticket
 from docgraph.parser import ParsedMap, ParsedTopic, safe_parse_dita_file
+from docgraph.parser.dita_parser import normalize_file_path
+from docgraph.placement import (
+    ApprovalRequiredError,
+    find_orphans,
+    insert_topicref,
+    suggest_placement,
+)
 
 app = typer.Typer(
     name="docgraph",
@@ -445,6 +452,244 @@ def apply(
             f"PR batch {pr.part}/{pr.total_parts}: {pr.branch_name} <- {pr.base_branch} "
             f"[{len(pr.files)} files]{sha_info}"
         )
+
+
+@app.command()
+def orphans(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    include_archived: bool = typer.Option(
+        True,
+        "--include-archived/--exclude-archived",
+        help="Whether to treat topics referenced only by archive-*.ditamap as non-orphans.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print orphan topics as JSON to stdout.",
+    ),
+) -> None:
+    """List DITA topics in the graph not included by any map."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    db_path = _resolve_db_path(repo, db)
+    if not db_path.exists():
+        typer.echo(f"Error: Graph database not found at '{db_path}'. Run 'docgraph index' first.")
+        raise typer.Exit(code=1)
+
+    with GraphStore(db_path) as store:
+        orphan_list = find_orphans(store, include_archived_maps=include_archived)
+
+    if json_output:
+        payload = {
+            "total": len(orphan_list),
+            "orphans": [item.model_dump(mode="json") for item in orphan_list],
+        }
+        typer.echo(json.dumps(payload, indent=2))
+        return
+
+    typer.echo(f"Orphan topics: {len(orphan_list)}")
+    for item in orphan_list:
+        typer.echo(
+            f"  - {item.file_path} (id={item.id!r}, title={item.title!r}, "
+            f"product={item.product!r}, version={item.version!r}, audience={item.audience!r})"
+        )
+
+
+@app.command()
+def placement(
+    new_topic: Path = typer.Option(
+        ...,
+        "--new-topic",
+        "-t",
+        help="Path to the new DITA topic file to place.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    insert: bool = typer.Option(
+        False,
+        "--insert",
+        help="Insert a <topicref> into the selected map (requires --approve).",
+    ),
+    map_file: Optional[Path] = typer.Option(
+        None,
+        "--map",
+        "-m",
+        help="Target DITA map path for --insert (defaults to top suggestion).",
+    ),
+    after: Optional[str] = typer.Option(
+        None,
+        "--after",
+        help="Insert after this topic href in the target map (defaults to top suggestion).",
+    ),
+    approve: bool = typer.Option(
+        False,
+        "--approve",
+        help="Explicit human approval required to modify a DITA map with --insert.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the placement proposal (and insert result) as JSON to stdout.",
+    ),
+) -> None:
+    """Suggest map placement for a new DITA topic, block duplicates, or insert with approval."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    db_path = _resolve_db_path(repo, db)
+    if not db_path.exists():
+        typer.echo(f"Error: Graph database not found at '{db_path}'. Run 'docgraph index' first.")
+        raise typer.Exit(code=1)
+
+    with GraphStore(db_path) as store:
+        proposal = suggest_placement(store, new_topic, repo_path=repo)
+
+    if proposal.status == "invalid_xml":
+        if json_output:
+            typer.echo(proposal.to_json())
+        else:
+            typer.echo(f"Error [invalid_xml]: {proposal.message}")
+        raise typer.Exit(code=1)
+
+    if proposal.status == "needs_clarification":
+        if json_output:
+            typer.echo(proposal.to_json())
+        else:
+            typer.echo(f"Clarification needed for '{proposal.new_topic_path}':")
+            for idx, q in enumerate(proposal.questions, start=1):
+                typer.echo(f"  {idx}. {q}")
+        raise typer.Exit(code=1)
+
+    if proposal.status == "blocked_duplicate":
+        if json_output:
+            typer.echo(proposal.to_json())
+        else:
+            typer.echo(f"BLOCKED (duplicate detected): {proposal.message}")
+            for match in proposal.duplicate_matches:
+                typer.echo(
+                    f"  - {match.file_path} (title={match.title!r}, "
+                    f"similarity={match.similarity:.2f})"
+                )
+                typer.echo(f"    Suggested xref:   {match.suggested_xref}")
+                typer.echo(f"    Suggested conref: {match.suggested_conref}")
+        raise typer.Exit(code=1)
+
+    if not insert:
+        if json_output:
+            typer.echo(proposal.to_json())
+            return
+
+        typer.echo(
+            f"Placement proposal for '{proposal.new_topic_path}' "
+            f"(product={proposal.product!r}, version={proposal.version!r}, "
+            f"audience={proposal.audience!r}):"
+        )
+        if not proposal.suggestions:
+            typer.echo("  No compatible DITA maps found.")
+            return
+        for idx, sugg in enumerate(proposal.suggestions, start=1):
+            typer.echo(
+                f"  {idx}. {sugg.map_file_path} (title={sugg.map_title!r}, "
+                f"score={sugg.score:.2f}, confidence={sugg.confidence:.2f})"
+            )
+            typer.echo(
+                f"     insert_after={sugg.insert_after_file!r} "
+                f"chapter={sugg.chapter_title!r} "
+                f"shared={sugg.shared_entities}"
+            )
+        return
+
+    if not approve:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "proposal": proposal.to_dict(),
+                        "approved": False,
+                        "inserted": False,
+                        "error": "Human approval required (--approve) before inserting topicref into map.",
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo("Human approval required (--approve) before inserting topicref into map.")
+        raise typer.Exit(code=1)
+
+    target_map: Path | str
+    after_href: str | None = after
+    if map_file is not None:
+        target_map = map_file
+        if after_href is None:
+            repo_root = repo.resolve()
+            map_path_obj = Path(map_file)
+            if map_path_obj.is_absolute():
+                resolved_map = map_path_obj.resolve()
+            elif (repo_root / map_path_obj).exists():
+                resolved_map = (repo_root / map_path_obj).resolve()
+            else:
+                resolved_map = map_path_obj.resolve()
+            norm_target = normalize_file_path(resolved_map, root_dir=repo_root)
+            for sugg in proposal.suggestions:
+                if sugg.map_file_path == norm_target and sugg.insert_after_file:
+                    after_href = sugg.insert_after_file
+                    break
+    elif proposal.suggestions:
+        target_map = proposal.suggestions[0].map_file_path
+        if after_href is None and proposal.suggestions[0].insert_after_file:
+            after_href = proposal.suggestions[0].insert_after_file
+    else:
+        typer.echo("Error: No target map specified (--map) and no compatible map suggestions found.")
+        raise typer.Exit(code=1)
+
+    try:
+        insert_res = insert_topicref(
+            repo_path=repo,
+            new_topic_path=new_topic,
+            map_path=target_map,
+            insert_after=after_href,
+            approved=approve,
+        )
+    except (ApprovalRequiredError, FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "proposal": proposal.to_dict(),
+                    "insert_result": insert_res.model_dump(mode="json"),
+                },
+                indent=2,
+            )
+        )
+        return
+
+    status_label = "Inserted" if insert_res.inserted else "Skipped"
+    typer.echo(f"{status_label}: {insert_res.message}")
 
 
 if __name__ == "__main__":

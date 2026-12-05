@@ -25,6 +25,12 @@ from docgraph.placement import (
     insert_topicref,
     suggest_placement,
 )
+from docgraph.refactor import (
+    InvalidSplitPlanError,
+    MergeBlockedError,
+    merge_topics,
+    split_topic,
+)
 from docgraph.validator import ConcurrentEditError, validate_repo
 
 app = typer.Typer(
@@ -834,6 +840,212 @@ def graph(
     for edge in result["edges"]:
         typer.echo(
             f"  [edge:{edge.get('edge_type')}] {edge.get('source')} -> {edge.get('target')}"
+        )
+
+
+@app.command()
+def split(
+    plan: Path = typer.Option(
+        ...,
+        "--plan",
+        "-p",
+        help="Path to the split plan YAML file.",
+    ),
+    source: Optional[str] = typer.Option(
+        None,
+        "--source",
+        "-s",
+        help="Optional source DITA topic path overriding plan.source_topic.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview split changes without modifying files or git.",
+    ),
+    approve: bool = typer.Option(
+        False,
+        "--approve",
+        help="Explicit human approval required when --dry-run is not set.",
+    ),
+    no_pr: bool = typer.Option(
+        False,
+        "--no-pr",
+        help="Apply file edits without creating git branches or commits.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the split result as JSON to stdout.",
+    ),
+) -> None:
+    """Split a DITA topic into multiple smaller topics using a YAML split plan."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    if not dry_run and not approve:
+        msg = "Human approval required (--approve) when --dry-run is not set."
+        if json_output:
+            typer.echo(json.dumps({"approved": False, "error": msg}, indent=2))
+        else:
+            typer.echo(f"Error: {msg}")
+        raise typer.Exit(code=1)
+
+    resolved_plan = plan if plan.is_file() else (repo / plan if (repo / plan).is_file() else plan)
+    try:
+        result = split_topic(
+            repo_path=repo,
+            plan=resolved_plan,
+            source_topic=source,
+            dry_run=dry_run,
+            approved=approve,
+            create_pr=not no_pr,
+        )
+    except (InvalidSplitPlanError, ApprovalRequiredError, FileNotFoundError, ValueError) as exc:
+        if json_output:
+            typer.echo(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(result.to_json())
+        return
+
+    mode_label = "DRY-RUN" if result.dry_run else "APPLIED"
+    typer.echo(
+        f"Split [{mode_label}] source={result.source_topic} ({result.original_topic_status}) "
+        f"new_topics={len(result.new_topics)} xrefs_rewritten={len(result.xrefs_rewritten)} "
+        f"xrefs_flagged={len(result.xrefs_flagged)} conrefs_updated={len(result.conrefs_updated)} "
+        f"maps_updated={len(result.maps_updated)}"
+    )
+    for nt in result.new_topics:
+        typer.echo(f"  + {nt.file_path} (id={nt.id}, title={nt.title!r}, elements={nt.elements})")
+    if result.report_path:
+        typer.echo(f"Report: {result.report_path}")
+    for pr in result.prs:
+        sha_info = f" ({pr.commit_sha[:8]})" if pr.commit_sha else ""
+        typer.echo(
+            f"PR batch {pr.part}/{pr.total_parts}: {pr.branch_name} <- {pr.base_branch} "
+            f"[{len(pr.files)} files]{sha_info}"
+        )
+
+
+@app.command()
+def merge(
+    plan: Path = typer.Option(
+        ...,
+        "--plan",
+        "-p",
+        help="Path to the merge plan YAML file.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview merge changes without modifying files or git.",
+    ),
+    approve: bool = typer.Option(
+        False,
+        "--approve",
+        help="Explicit human approval required when --dry-run is not set.",
+    ),
+    no_pr: bool = typer.Option(
+        False,
+        "--no-pr",
+        help="Apply file edits without creating git branches or commits.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the merge result as JSON to stdout.",
+    ),
+) -> None:
+    """Merge deprecated DITA topics into a canonical topic using a YAML merge plan."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    if not dry_run and not approve:
+        msg = "Human approval required (--approve) when --dry-run is not set."
+        if json_output:
+            typer.echo(json.dumps({"approved": False, "error": msg}, indent=2))
+        else:
+            typer.echo(f"Error: {msg}")
+        raise typer.Exit(code=1)
+
+    resolved_plan = plan if plan.is_file() else (repo / plan if (repo / plan).is_file() else plan)
+    try:
+        result = merge_topics(
+            repo_path=repo,
+            plan=resolved_plan,
+            dry_run=dry_run,
+            approved=approve,
+            create_pr=not no_pr,
+        )
+    except MergeBlockedError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "blocked": True,
+                        "error": str(exc),
+                        "missing_conrefs": exc.missing_conrefs,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(f"BLOCKED: {exc}")
+        raise typer.Exit(code=1) from exc
+    except (ApprovalRequiredError, FileNotFoundError, ValueError) as exc:
+        if json_output:
+            typer.echo(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(result.to_json())
+        return
+
+    mode_label = "DRY-RUN" if result.dry_run else "APPLIED"
+    typer.echo(
+        f"Merge [{mode_label}] canonical={result.canonical_topic} "
+        f"deprecated={len(result.deprecated_topics)} xrefs_rewritten={len(result.xrefs_rewritten)} "
+        f"conrefs_rewritten={len(result.conrefs_rewritten)} keydefs_rewritten={len(result.keydefs_rewritten)} "
+        f"maps_updated={len(result.maps_updated)}"
+    )
+    if result.archive_map:
+        typer.echo(f"Archive map: {result.archive_map}")
+    if result.report_path:
+        typer.echo(f"Report: {result.report_path}")
+    for pr in result.prs:
+        sha_info = f" ({pr.commit_sha[:8]})" if pr.commit_sha else ""
+        typer.echo(
+            f"PR batch {pr.part}/{pr.total_parts}: {pr.branch_name} <- {pr.base_branch} "
+            f"[{len(pr.files)} files]{sha_info}"
         )
 
 

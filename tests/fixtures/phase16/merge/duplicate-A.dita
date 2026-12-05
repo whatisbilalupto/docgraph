@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="duplicate_a">
+  <title>Configuring NimbusX Cluster Networking</title>
+  <shortdesc>Configure cluster networking, TLS ingress, and health probes for NimbusX 3.0.</shortdesc>
+  <prolog>
+    <author>Docs Team</author>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="admin"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <section id="overview">
+      <title>Networking Overview</title>
+      <p>NimbusX 3.0 cluster nodes communicate over encrypted TLS 1.3 channels on port 8443.</p>
+      <note id="shared_note">Ensure firewall rules allow internal mesh traffic on ports 8443 and 9443.</note>
+    </section>
+    <section id="steps">
+      <title>Configuration Steps</title>
+      <p>Run the network configuration command and verify peer connectivity across all cluster nodes.</p>
+    </section>
+  </body>
+</topic>

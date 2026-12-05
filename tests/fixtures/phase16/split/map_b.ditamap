@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="map_b" title="NimbusX Admin Guide B">
+  <topicmeta>
+    <prodinfo>
+      <prodname>NimbusX</prodname>
+      <vrmlist><vrm version="3.0"/></vrmlist>
+    </prodinfo>
+  </topicmeta>
+  <topicref href="intro.dita"/>
+  <topicref href="huge-topic.dita"/>
+  <topicref href="ref_sec7_2.dita"/>
+  <topicref href="ref_whole_2.dita"/>
+  <topicref href="ref_whole_3.dita"/>
+  <topicref href="outro.dita"/>
+</map>

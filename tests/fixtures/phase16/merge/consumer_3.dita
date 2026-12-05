@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="consumer_3">
+  <title>Security Hardening</title>
+  <prolog>
+    <metadata>
+      <prodinfo><prodname>NimbusX</prodname><vrmlist><vrm version="3.0"/></vrmlist></prodinfo>
+      <audience type="admin"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>Apply TLS 1.3 defaults from <xref href="duplicate-B.dita">Cluster Networking</xref>.</p>
+    <p>Audit mesh ports listed in <xref href="duplicate-B.dita">Networking Reference</xref>.</p>
+  </body>
+</topic>

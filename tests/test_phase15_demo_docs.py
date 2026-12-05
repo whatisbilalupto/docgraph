@@ -59,7 +59,11 @@ def test_demo_md_contains_all_required_sections() -> None:
 def test_demo_md_cli_commands_work_on_clean_simulated_repo(tmp_path: Path) -> None:
     """Simulate clean machine by copying nimbusx-demo and running DEMO.md CLI steps."""
     demo_repo = tmp_path / "nimbusx-demo"
-    shutil.copytree(REPO_ROOT / "examples" / "nimbusx-demo", demo_repo)
+    shutil.copytree(
+        REPO_ROOT / "examples" / "nimbusx-demo",
+        demo_repo,
+        ignore=shutil.ignore_patterns(".docgraph", ".git"),
+    )
     _init_git(demo_repo)
 
     runner = CliRunner()

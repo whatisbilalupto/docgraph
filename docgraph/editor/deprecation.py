@@ -946,6 +946,8 @@ def apply_deprecation_mode_b(
     report_path: Path | str | None = None,
     base_branch: str | None = None,
     expected_hashes: dict[str, str] | None = None,
+    approved_files: list[str] | None = None,
+    rejected_files: list[str] | None = None,
 ) -> ApplyResult:
     """Apply Deprecation Mode B changes safely to a DITA repository.
 
@@ -969,6 +971,17 @@ def apply_deprecation_mode_b(
         dry_run=dry_run,
     )
 
+    app_set = {normalize_path(p) for p in approved_files} if approved_files is not None else None
+    rej_set = {normalize_path(p) for p in rejected_files} if rejected_files is not None else None
+
+    def _permitted(fp: str) -> bool:
+        nfp = normalize_path(fp)
+        if rej_set is not None and nfp in rej_set:
+            return False
+        if app_set is not None and nfp not in app_set:
+            return False
+        return True
+
     # Identify deprecated, keep-as-is, and excluded sets from ImpactReport
     deprecated_files: list[str] = []
     seen_dep: set[str] = set()
@@ -977,6 +990,8 @@ def apply_deprecation_mode_b(
         if not item.deprecate or item.is_shared:
             continue
         if intent.is_topic_excluded(fp, item.title, item.id, item.status):
+            continue
+        if not _permitted(fp):
             continue
         if fp not in seen_dep and (repo / fp).is_file():
             seen_dep.add(fp)
@@ -1035,6 +1050,8 @@ def apply_deprecation_mode_b(
     cleaned_maps: list[str] = []
     if deprecated_set:
         for map_fp in active_maps:
+            if not _permitted(map_fp):
+                continue
             if _clean_active_map(
                 repo,
                 map_fp,
@@ -1067,9 +1084,10 @@ def apply_deprecation_mode_b(
                 created_files.append(archive_map_rel)
 
     # Step 4: Fix eligible xrefs & flag all conrefs (never auto-fix conrefs!)
+    eligible_dita_files = [fp for fp in all_dita_files if _permitted(fp)]
     fixed_xrefs, flagged_conrefs, xref_modified_files = _scan_conrefs_and_fix_xrefs(
         repo=repo,
-        dita_files=all_dita_files,
+        dita_files=eligible_dita_files,
         intent=intent,
         report=report,
         deprecated_set=deprecated_set,

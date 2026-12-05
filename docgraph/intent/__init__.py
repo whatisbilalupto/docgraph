@@ -7,6 +7,7 @@ from docgraph.intent.models import (
     IntentValidationError,
 )
 from docgraph.intent.parser import (
+    detect_conflicting_intents,
     filter_eligible_topics,
     is_changelog_topic,
     parse_change_dict,
@@ -19,6 +20,7 @@ __all__ = [
     "ChangeType",
     "DEFAULT_EXCLUDE_PATTERNS",
     "IntentValidationError",
+    "detect_conflicting_intents",
     "filter_eligible_topics",
     "is_changelog_topic",
     "parse_change_dict",

@@ -618,3 +618,100 @@ def parse_jira_ticket(ticket: dict[str, Any] | Path | str) -> ChangeIntent:
     }
 
     return parse_change_dict(extracted)
+
+
+def detect_conflicting_intents(intents: list[ChangeIntent]) -> list[dict[str, Any]]:
+    """Detect conflicting change intents across a batch of tickets/YAML specs."""
+    conflicts: list[dict[str, Any]] = []
+    for idx in range(len(intents)):
+        a = intents[idx]
+        for jdx in range(idx + 1, len(intents)):
+            b = intents[jdx]
+            if a.product.strip().lower() != b.product.strip().lower():
+                continue
+            if a.version.strip().lower() != b.version.strip().lower():
+                continue
+
+            if a.type in (ChangeType.DEPRECATE, ChangeType.VERSION_BUMP) and b.type in (
+                ChangeType.DEPRECATE,
+                ChangeType.VERSION_BUMP,
+            ):
+                rep_a = (a.replacement_version or "").strip()
+                rep_b = (b.replacement_version or "").strip()
+                top_a = (a.replacement_topic or "").strip()
+                top_b = (b.replacement_topic or "").strip()
+                if (rep_a and rep_b and rep_a != rep_b) or (top_a and top_b and top_a != top_b):
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "conflicting_replacement",
+                            "reason": (
+                                f"Conflicting replacement targets for {a.product} {a.version}: "
+                                f"{a.change_id} -> ({rep_a}, {top_a}) vs {b.change_id} -> ({rep_b}, {top_b})."
+                            ),
+                        }
+                    )
+
+            if a.type == ChangeType.COMMAND_CHANGE and b.type == ChangeType.COMMAND_CHANGE:
+                old_a = (a.old_command or "").strip()
+                new_a = (a.new_command or "").strip()
+                old_b = (b.old_command or "").strip()
+                new_b = (b.new_command or "").strip()
+                if old_a and old_a == old_b and new_a != new_b:
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "conflicting_command_target",
+                            "reason": f"Command '{old_a}' mapped to both '{new_a}' and '{new_b}'.",
+                        }
+                    )
+                elif old_a and old_a == new_b and new_a == old_b:
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "inverse_command_conflict",
+                            "reason": f"Inverse command changes: '{old_a}' <-> '{new_a}'.",
+                        }
+                    )
+
+            if a.type == ChangeType.TERMINOLOGY_CHANGE and b.type == ChangeType.TERMINOLOGY_CHANGE:
+                old_a = (a.old_term or "").strip().lower()
+                new_a = (a.new_term or "").strip().lower()
+                old_b = (b.old_term or "").strip().lower()
+                new_b = (b.new_term or "").strip().lower()
+                if old_a and old_a == old_b and new_a != new_b:
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "conflicting_term_target",
+                            "reason": f"Term '{old_a}' mapped to both '{new_a}' and '{new_b}'.",
+                        }
+                    )
+                elif old_a and old_a == new_b and new_a == old_b:
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "inverse_term_conflict",
+                            "reason": f"Inverse terminology changes: '{old_a}' <-> '{new_a}'.",
+                        }
+                    )
+
+            if a.type == ChangeType.PRODUCT_RENAME and b.type == ChangeType.PRODUCT_RENAME:
+                np_a = (a.new_product or a.new_term or "").strip().lower()
+                np_b = (b.new_product or b.new_term or "").strip().lower()
+                if np_a and np_b and np_a != np_b:
+                    conflicts.append(
+                        {
+                            "change_a": a.change_id,
+                            "change_b": b.change_id,
+                            "conflict_type": "conflicting_product_rename",
+                            "reason": f"Product '{a.product}' renamed to both '{np_a}' and '{np_b}'.",
+                        }
+                    )
+
+    return conflicts

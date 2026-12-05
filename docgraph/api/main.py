@@ -407,6 +407,8 @@ def create_app(
         dry_run = bool(payload.get("dry_run", False))
         create_pr = bool(payload.get("create_pr", True))
         approve_conref_sources = bool(payload.get("approve_conref_sources", False))
+        approved_files = payload.get("approved_files")
+        rejected_files = payload.get("rejected_files")
 
         store = _get_store()
         try:
@@ -421,6 +423,8 @@ def create_app(
             dry_run=dry_run,
             create_pr=create_pr,
             approve_conref_sources=approve_conref_sources,
+            approved_files=approved_files,
+            rejected_files=rejected_files,
         )
         result_dict = result.to_dict()
         if not dry_run:

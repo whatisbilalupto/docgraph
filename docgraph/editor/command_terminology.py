@@ -496,6 +496,8 @@ def apply_command_terminology_change(
     report_path: Path | str | None = None,
     base_branch: str | None = None,
     expected_hashes: dict[str, str] | None = None,
+    approved_files: list[str] | None = None,
+    rejected_files: list[str] | None = None,
 ) -> ApplyResult:
     """Apply command_change or terminology_change safely to a DITA repository."""
     if intent.type not in (ChangeType.COMMAND_CHANGE, ChangeType.TERMINOLOGY_CHANGE):
@@ -514,6 +516,17 @@ def apply_command_terminology_change(
         expected_hashes=expected_hashes,
         dry_run=dry_run,
     )
+
+    app_set = {normalize_path(p) for p in approved_files} if approved_files is not None else None
+    rej_set = {normalize_path(p) for p in rejected_files} if rejected_files is not None else None
+
+    def _permitted(fp: str) -> bool:
+        nfp = normalize_path(fp)
+        if rej_set is not None and nfp in rej_set:
+            return False
+        if app_set is not None and nfp not in app_set:
+            return False
+        return True
 
     excluded_set = {
         normalize_path(str(entry.get("file_path") or ""))
@@ -575,6 +588,8 @@ def apply_command_terminology_change(
     fixed_conref_sources: list[str] = []
 
     for fp in sorted(auto_fixable_files):
+        if not _permitted(fp):
+            continue
         changed, occs = _edit_topic_safely(
             repo,
             fp,
@@ -589,6 +604,8 @@ def apply_command_terminology_change(
     if approve_conref_sources:
         for src_fp in sorted(conref_source_candidates):
             if src_fp in seen_targets or src_fp in conref_consumer_files:
+                continue
+            if not _permitted(src_fp):
                 continue
             seen_targets.add(src_fp)
             changed, occs = _edit_topic_safely(

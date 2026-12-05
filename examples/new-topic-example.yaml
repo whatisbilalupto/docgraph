@@ -1,0 +1,8 @@
+change_id: CHG-NEW-TOPIC-K8S
+type: version_bump
+product: NimbusX
+version: "3.0"
+replacement_version: "3.1"
+target_topics:
+  - examples/new-topic-install-k8s.dita
+description: Add Kubernetes installation topic for NimbusX 3.x.

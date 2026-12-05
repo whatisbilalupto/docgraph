@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="shared_map">
+  <title>NimbusX Shared Components</title>
+  
+  <topicref href="../shared/shared-warning.dita"/>
+  <topicref href="../shared/shared-note.dita"/>
+  <topicref href="../shared/shared-prereq.dita"/>
+</map>

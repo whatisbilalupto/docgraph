@@ -1,0 +1,7 @@
+change_id: CHG-TERM-DASHBOARD-CONSOLE
+type: terminology_change
+product: NimbusX
+version: "3.0"
+old_term: dashboard
+new_term: console
+description: Rename NimbusX dashboard terminology to console (excluding code-block variables).

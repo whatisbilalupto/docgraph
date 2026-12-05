@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="keys_map">
+  <title>NimbusX Keys</title>
+  <keydef keys="product-name"><topicmeta><keywords><keyword>NimbusX</keyword></keywords></topicmeta></keydef>
+  <keydef keys="deploy-command"><topicmeta><keywords><keyword>nimbusx deploy</keyword></keywords></topicmeta></keydef>
+  <keydef keys="nimbusx-deploy-command"><topicmeta><keywords><keyword>nimbusx deploy</keyword></keywords></topicmeta></keydef>
+  <keydef keys="nimbusx-version"><topicmeta><keywords><keyword>3.0</keyword></keywords></topicmeta></keydef>
+  
+</map>

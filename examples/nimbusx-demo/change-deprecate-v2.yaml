@@ -1,0 +1,9 @@
+change_id: CHG-DEPRECATE-V2
+type: deprecate
+product: NimbusX
+version: "2.0"
+replacement_version: "3.0"
+replacement_topic: install-guide/install-overview.dita
+eol_date: "2026-12-31"
+action_mode: mode_b
+description: Deprecate NimbusX 2.0 installation and command topics in favor of 3.0.

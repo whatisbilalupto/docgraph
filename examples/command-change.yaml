@@ -1,0 +1,7 @@
+change_id: CHG-CMD-OUTPUT-FORMAT
+type: command_change
+product: NimbusX
+version: "2.0"
+old_command: "--output"
+new_command: "--format"
+description: Rename --output flag to --format in NimbusX CLI.

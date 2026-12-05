@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="install_k8s_06" product="NimbusX" otherprops="v3">
+  <title>Install: Install K8S 06</title>
+  <shortdesc>Step-by-step installation guide for install-k8s-06.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="user"/>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>Installation instructions for install-k8s-06 in <ph keyref="product-name"/>.</p><p>Run <codeph>nimbusx install --component install-k8s-06</codeph> to proceed.</p>
+  </body>
+</topic>

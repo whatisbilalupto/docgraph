@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="v2_guide">
+  <title>NimbusX v2 Guide</title>
+  
+  <topicref href="../install-guide/install-overview.dita"/>
+  <topicref href="../install-guide/install-prereqs.dita"/>
+  <topicref href="../install-guide/install-linux.dita"/>
+  <topicref href="../install-guide/install-windows.dita"/>
+  <topicref href="../install-guide/install-macos.dita"/>
+  <topicref href="../install-guide/install-docker-01.dita"/>
+  <topicref href="../install-guide/install-docker-02.dita"/>
+  <topicref href="../install-guide/install-docker-03.dita"/>
+  <topicref href="../install-guide/install-docker-04.dita"/>
+  <topicref href="../install-guide/install-docker-05.dita"/>
+  <topicref href="../install-guide/install-docker-06.dita"/>
+  <topicref href="../install-guide/install-docker-07.dita"/>
+  <topicref href="../install-guide/install-docker-08.dita"/>
+  <topicref href="../install-guide/install-docker-09.dita"/>
+  <topicref href="../install-guide/install-docker-10.dita"/>
+  <topicref href="../install-guide/install-docker-11.dita"/>
+  <topicref href="../install-guide/install-docker-12.dita"/>
+  <topicref href="../install-guide/install-docker-13.dita"/>
+  <topicref href="../install-guide/install-docker-14.dita"/>
+  <topicref href="../install-guide/install-docker-15.dita"/>
+  <topicref href="../install-guide/install-k8s-01.dita"/>
+  <topicref href="../install-guide/install-k8s-02.dita"/>
+  <topicref href="../install-guide/install-k8s-03.dita"/>
+  <topicref href="../install-guide/install-k8s-04.dita"/>
+  <topicref href="../install-guide/install-k8s-05.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-001.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-002.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-003.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-004.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-005.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-006.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-007.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-008.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-009.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-010.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-011.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-012.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-013.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-014.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-015.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-016.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-017.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-018.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-019.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-020.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-021.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-022.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-023.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-024.dita"/>
+  <topicref href="../command-reference/nimbusx-cmd-025.dita"/>
+</map>

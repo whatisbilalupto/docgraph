@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="nimbusx_cmd_087" product="NimbusX" otherprops="v3">
+  <title>Command: nimbusx rollback (087)</title>
+  <shortdesc>CLI reference for nimbusx rollback.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="user"/>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>Command: <codeph>nimbusx rollback</codeph></p><p>Syntax: <codeph>nimbusx rollback --format json</codeph></p><codeblock>nimbusx rollback --format json --env prod</codeblock>
+  </body>
+</topic>

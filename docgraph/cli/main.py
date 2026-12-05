@@ -16,6 +16,7 @@ from docgraph.graph import GraphStore
 from docgraph.impact import analyze_impact
 from docgraph.indexer import index_repo
 from docgraph.intent import ChangeIntent, IntentValidationError, parse_change_yaml, parse_jira_ticket
+from docgraph.mcp import get_topic_graph, serve_stdio
 from docgraph.parser import ParsedMap, ParsedTopic, safe_parse_dita_file
 from docgraph.parser.dita_parser import normalize_file_path
 from docgraph.placement import (
@@ -375,6 +376,11 @@ def apply(
         "--approve-conrefs",
         help="Allow fixing flagged conref source topics once (consumers are never edited).",
     ),
+    approve: bool = typer.Option(
+        True,
+        "--approve/--no-approve",
+        help="Human approval confirmation for applying changes.",
+    ),
     jira: bool = typer.Option(
         False,
         "--jira",
@@ -389,6 +395,14 @@ def apply(
     """Apply a validated documentation change safely to a DITA repository."""
     if not repo.exists() or not repo.is_dir():
         typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    if not approve:
+        msg = "Human approval required before applying changes."
+        if json_output:
+            typer.echo(json.dumps({"approved": False, "error": msg}, indent=2))
+        else:
+            typer.echo(f"Error: {msg}")
         raise typer.Exit(code=1)
 
     parsed_intent = _load_intent_or_exit(change, jira=jira, json_output=json_output)
@@ -752,6 +766,81 @@ def validate(
 
     if not report.valid:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def graph(
+    topic: str = typer.Option(
+        ...,
+        "--topic",
+        "-t",
+        help="Topic node_key, DITA topic id, or file_path to traverse.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    hops: int = typer.Option(
+        2,
+        "--hops",
+        help="Maximum traversal depth in hops.",
+    ),
+    direction: str = typer.Option(
+        "both",
+        "--direction",
+        "-d",
+        help="Traversal direction: both, out, or in.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the topic neighborhood graph as JSON to stdout.",
+    ),
+) -> None:
+    """Inspect the knowledge graph neighborhood around a DITA topic or map."""
+    try:
+        result = get_topic_graph(
+            topic_id=topic,
+            repo_path=repo,
+            db_path=db,
+            hops=hops,
+            direction=direction,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(json.dumps(result, indent=2))
+        return
+
+    typer.echo(
+        f"Graph query={result['query']!r} hops={result['hops']} direction={result['direction']} "
+        f"start_keys={len(result['start_keys'])} nodes={len(result['nodes'])} "
+        f"edges={len(result['edges'])}"
+    )
+    for node in result["nodes"]:
+        typer.echo(
+            f"  [node:{node.get('node_type', 'node')}] {node.get('node_key')} "
+            f"(title={node.get('title')!r})"
+        )
+    for edge in result["edges"]:
+        typer.echo(
+            f"  [edge:{edge.get('edge_type')}] {edge.get('source')} -> {edge.get('target')}"
+        )
+
+
+@app.command()
+def mcp() -> None:
+    """Start the DocGraph MCP JSON-RPC 2.0 stdio server."""
+    serve_stdio()
 
 
 if __name__ == "__main__":

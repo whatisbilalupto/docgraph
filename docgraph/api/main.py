@@ -36,6 +36,14 @@ from docgraph.auth import (
     submit_rejection,
 )
 from docgraph.bot import create_bot_router, load_bot_config
+from docgraph.ditaval import (
+    DitavalParseError,
+    DitavalStore,
+    evaluate_health_for_profile,
+    filter_impact,
+    parse_ditaval,
+    validate_taxonomy,
+)
 from docgraph.editor import apply_change
 from docgraph.federation import (
     FederationRegistry,
@@ -495,7 +503,10 @@ def create_app(
             store.close()
 
     @app.post("/api/impact")
-    async def post_impact(request: Request) -> JSONResponse:
+    async def post_impact(
+        request: Request,
+        ditaval_profile_id: int | None = Query(default=None),
+    ) -> JSONResponse:
         try:
             intent = await _extract_intent_from_request(request)
         except IntentValidationError as exc:
@@ -510,6 +521,23 @@ def create_app(
         store = _get_store()
         try:
             report = analyze_impact(store, intent, repo_path=resolved_repo)
+            if ditaval_profile_id is not None:
+                profile = DitavalStore(resolved_db).get_profile(ditaval_profile_id)
+                if profile is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"DITAVAL profile {ditaval_profile_id} not found.",
+                    )
+                filtered = filter_impact(report, profile, repo_path=resolved_repo)
+                payload = {
+                    **filtered.to_dict(),
+                    "change_id": report.change_id,
+                    "change_type": report.change_type,
+                    "product": report.product,
+                    "version": report.version,
+                }
+                return JSONResponse(status_code=200, content=payload)
+
             data = report.to_dict()
             impact_cache[intent.change_id] = data
             return JSONResponse(status_code=200, content=data)
@@ -714,6 +742,35 @@ def create_app(
                     "unused_keys": len(unused_keys),
                 },
             }
+        finally:
+            store.close()
+
+    @app.post("/api/health")
+    async def post_health(
+        request: Request,
+        ditaval_profile_id: int | None = Query(default=None),
+    ) -> dict[str, Any]:
+        eff_profile_id = ditaval_profile_id
+        if eff_profile_id is None:
+            try:
+                body = await request.json()
+                if isinstance(body, dict) and body.get("ditaval_profile_id") is not None:
+                    eff_profile_id = int(body["ditaval_profile_id"])
+            except Exception:
+                pass
+
+        profile = None
+        if eff_profile_id is not None:
+            profile = DitavalStore(resolved_db).get_profile(eff_profile_id)
+            if profile is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"DITAVAL profile {eff_profile_id} not found.",
+                )
+
+        store = _get_store()
+        try:
+            return evaluate_health_for_profile(resolved_repo, store, profile)
         finally:
             store.close()
 
@@ -1430,7 +1487,10 @@ def create_app(
         return JSONResponse(status_code=200, content=result_dict)
 
     @app.post("/api/build")
-    async def post_build(request: Request) -> JSONResponse:
+    async def post_build(
+        request: Request,
+        ditaval_profile_id: int | None = Query(default=None),
+    ) -> JSONResponse:
         try:
             payload = await request.json()
         except Exception as exc:
@@ -1438,6 +1498,23 @@ def create_app(
 
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        eff_profile_id = ditaval_profile_id
+        if eff_profile_id is None and payload.get("ditaval_profile_id") is not None:
+            try:
+                eff_profile_id = int(payload["ditaval_profile_id"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid ditaval_profile_id: {exc}") from exc
+
+        ditaval_file_path: str | None = None
+        if eff_profile_id is not None:
+            profile = DitavalStore(resolved_db).get_profile(eff_profile_id)
+            if profile is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"DITAVAL profile {eff_profile_id} not found.",
+                )
+            ditaval_file_path = profile.file_path
 
         cfg = load_dita_ot_config(repo_path=resolved_repo)
         raw_fmt = payload.get("format") or cfg.default_format or "html5"
@@ -1479,6 +1556,7 @@ def create_app(
                 mock=mock_flag,
                 db_path=resolved_db,
                 persist=True,
+                ditaval_file=ditaval_file_path,
             )
             data = report.to_dict()
             data["builds"] = [report.to_dict()]
@@ -1504,6 +1582,7 @@ def create_app(
                 config=cfg,
                 mock=mock_flag,
                 persist=True,
+                ditaval_file=ditaval_file_path,
             )
         elif rebuild_impacted:
             from docgraph.bot.webhook import BotRunStore
@@ -1553,6 +1632,7 @@ def create_app(
                 config=cfg,
                 mock=mock_flag,
                 persist=True,
+                ditaval_file=ditaval_file_path,
             )
         else:
             raise HTTPException(
@@ -1586,6 +1666,8 @@ def create_app(
                     else batch.summary
                 ),
                 "output_dir": primary.output_dir if primary else "",
+                "ditaval_file": primary.ditaval_file if primary else (ditaval_file_path or ""),
+                "command": primary.command if primary else [],
                 "created_at": primary.created_at if primary else "",
                 "builds": builds_dicts,
                 "impacted_maps": batch.impacted_maps,
@@ -2168,6 +2250,99 @@ def create_app(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
         return {"saved": True, "settings": data, "config_path": str(target)}
+
+    def _resolve_repo_for_id(repo_id_val: int | str = 1) -> tuple[int, Path, Path]:
+        try:
+            numeric_id = int(repo_id_val)
+        except (TypeError, ValueError):
+            numeric_id = 1
+        if numeric_id <= 1:
+            return (max(1, numeric_id), resolved_repo, resolved_db)
+        reg = _get_federation_registry()
+        repos = reg.list_repos()
+        idx = numeric_id - 1
+        if 0 <= idx < len(repos):
+            entry = repos[idx]
+            rpath = entry.resolved_path()
+            return (numeric_id, rpath, rpath / ".docgraph" / "docgraph.db")
+        return (numeric_id, resolved_repo, resolved_db)
+
+    @app.post("/api/ditaval/parse")
+    async def post_ditaval_parse(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        repo_id, target_repo, _ = _resolve_repo_for_id(payload.get("repo_id", 1))
+        raw_fp = str(payload.get("file_path") or "").strip()
+        if not raw_fp:
+            raise HTTPException(status_code=400, detail="'file_path' is required.")
+
+        root_resolved = target_repo.resolve()
+        candidate = Path(raw_fp)
+        target = (candidate if candidate.is_absolute() else (root_resolved / candidate)).resolve()
+        if not target.is_relative_to(root_resolved):
+            raise HTTPException(status_code=403, detail="Path escapes repository root.")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"DITAVAL file not found: '{raw_fp}'")
+
+        rel_fp = target.relative_to(root_resolved).as_posix()
+        try:
+            parsed = parse_ditaval(
+                target,
+                repo_path=root_resolved,
+                name=str(payload.get("name") or "").strip() or None,
+            )
+        except DitavalParseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        parsed.file_path = rel_fp
+        saved = DitavalStore(resolved_db).save_profile(repo_id, parsed)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "profile_id": saved.id,
+                "id": saved.id,
+                "repo_id": saved.repo_id,
+                "name": saved.name,
+                "file_path": saved.file_path,
+                "conditions": saved.conditions,
+                "rules": [r.to_dict() for r in saved.rules],
+            },
+        )
+
+    @app.get("/api/ditaval/profiles")
+    def get_ditaval_profiles(repo_id: int = Query(default=1)) -> list[dict[str, Any]]:
+        profiles = DitavalStore(resolved_db).list_profiles(repo_id=repo_id)
+        return [
+            {
+                "id": p.id,
+                "name": p.name,
+                "file_path": p.file_path,
+                "conditions": p.conditions,
+            }
+            for p in profiles
+        ]
+
+    @app.post("/api/taxonomy/validate")
+    async def post_taxonomy_validate(request: Request) -> JSONResponse:
+        repo_id_raw: int | str = 1
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict) and payload.get("repo_id") is not None:
+                repo_id_raw = payload["repo_id"]
+        except Exception:
+            pass
+        repo_id, target_repo, _ = _resolve_repo_for_id(repo_id_raw)
+        report = validate_taxonomy(
+            target_repo,
+            db_path=resolved_db,
+            repo_id=repo_id,
+        )
+        return JSONResponse(status_code=200, content=report.to_dict())
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

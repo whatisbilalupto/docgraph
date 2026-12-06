@@ -1,0 +1,44 @@
+{
+  "video_id": "26-feature-llm-config",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "23. Configure LLM for DocGraph",
+  "screenshot": "23-llm-config.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Configure LLM for DocGraph",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "Select Settings under Workspace in the left sidebar, which opens on the LLM tab by default. Choose a Provider such as Ollama, LM Studio, vLLM, OpenAI, Anthropic, Gemini, or Rule-Based, and adjust Base URL, Model, and Temperature.",
+      "on_screen_action": "Open Settings -> LLM tab and inspect provider fields.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 800},
+        {"action": "click", "selector": "[data-nav-id='SettingsPage']"},
+        {"action": "wait", "ms": 1100}
+      ],
+      "capture_screenshot": "23-llm-config.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "Click Test Connection to verify endpoint reachability and model availability, then click Save LLM Config to persist non-secret defaults. You can now submit natural-language prompts in Changes or Translation—every proposal stays a draft until validated by the graph and approved by a human.",
+      "on_screen_action": "Click Test Connection and Save LLM Config.",
+      "steps": [
+        {"action": "click", "selector": "button:has-text('Test Connection')", "optional": true},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "button:has-text('Save LLM Config')", "optional": true},
+        {"action": "wait", "ms": 1000}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · LLM Configuration",
+      "steps": []
+    }
+  ]
+}

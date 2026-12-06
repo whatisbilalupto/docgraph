@@ -24,6 +24,6 @@ Analyze the transitive blast radius of a proposed change specification (`change.
 3. Click **Preview PR** to execute a zero-mutation dry run (`POST /api/apply` with `dry_run: true`) and verify the exact count of modified files and generated branches before requesting approval.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/06-changes.png" alt="Changes and Impact view with active change specs and dry-run PR preview (1080p placeholder)">
+  <img src="../../assets/screenshots/06-changes.png" alt="Changes and Impact view with active change specs and dry-run PR preview (4K UHD screenshot)">
   <figcaption>Changes &amp; Impact dry-run preview (<code>./media/screenshots/06-changes.png</code>).</figcaption>
 </figure>

@@ -28,6 +28,6 @@ Protect your `.docgraph/docgraph.db` SQLite database and YAML governance configu
 2. For full disk recovery, stop `uvicorn`, copy `backup-docgraph.db` back to `.docgraph/docgraph.db` and restore `config/`, then run `docgraph validate --repo .` and restart the server.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/25-backup-restore.png" alt="Backup and snapshot restore verification in DocGraph (1080p placeholder)">
+  <img src="../../assets/screenshots/25-backup-restore.png" alt="Backup and snapshot restore verification in DocGraph (4K UHD screenshot)">
   <figcaption>DocGraph snapshot &amp; SQLite backup workflow (<code>./media/screenshots/25-backup-restore.png</code>).</figcaption>
 </figure>

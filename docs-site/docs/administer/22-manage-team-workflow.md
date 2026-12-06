@@ -28,6 +28,6 @@ Enforce role-based access control (RBAC) and human-in-the-loop approval chains b
 4. In **Changes**, writers preview impact (`POST /api/impact`) and request sign-off, while leads/admins approve (`POST /api/approve`) or reject (`POST /api/reject`) from the **RBAC Approvals** panel before calling `POST /api/apply` with `approval: true`.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/22-team-workflow.png" alt="RBAC role configuration and Changes approval gate workflow (1080p placeholder)">
+  <img src="../../assets/screenshots/22-team-workflow.png" alt="RBAC role configuration and Changes approval gate workflow (4K UHD screenshot)">
   <figcaption>RBAC &amp; Approval workflow controls (<code>./media/screenshots/22-team-workflow.png</code>).</figcaption>
 </figure>

@@ -28,6 +28,6 @@ Automate incremental parsing and indexing for your DITA repository via CLI comma
 2. Configure webhook-driven analysis on pull requests using **PR Bot** (`POST /webhook/github`) to keep PR blast-radius reports current on every commit.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/21-ingest-pipeline.png" alt="Ingest pipeline configuration and incremental indexing summary (1080p placeholder)">
+  <img src="../../assets/screenshots/21-ingest-pipeline.png" alt="Ingest pipeline configuration and incremental indexing summary (4K UHD screenshot)">
   <figcaption>Ingest pipeline and indexing status (<code>./media/screenshots/21-ingest-pipeline.png</code>).</figcaption>
 </figure>

@@ -24,6 +24,6 @@ Manage workspace-wide settings for Embeddings, RBAC, PR Bot webhooks, and DITA-O
 3. Open the **LLM** tab when adjusting proposal models (see [23. Configure LLM for DocGraph](23-configure-llm.md)).
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/20-settings.png" alt="Settings screen showing LLM, Embeddings, RBAC, Bot, and DITA-OT tabs (1080p placeholder)">
+  <img src="../../assets/screenshots/20-settings.png" alt="Settings screen showing LLM, Embeddings, RBAC, Bot, and DITA-OT tabs (4K UHD screenshot)">
   <figcaption>DocGraph Settings tabs (<code>./media/screenshots/20-settings.png</code>).</figcaption>
 </figure>

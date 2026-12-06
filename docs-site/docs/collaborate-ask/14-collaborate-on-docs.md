@@ -34,6 +34,6 @@ Coordinate multi-author reviews using element-anchored comments, in-memory prese
 2. Check the **Active Presence** strip at the top to see all non-expired collaborator pills (`viewing` / `editing`).
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/14-collab.png" alt="Collaboration & Review workspace with comments feed, presence strip, and lock manager (1080p placeholder)">
+  <img src="../../assets/screenshots/14-collab.png" alt="Collaboration & Review workspace with comments feed, presence strip, and lock manager (4K UHD screenshot)">
   <figcaption>Collaboration &amp; Review workspace (<code>./media/screenshots/14-collab.png</code>).</figcaption>
 </figure>

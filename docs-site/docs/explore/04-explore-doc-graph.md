@@ -30,6 +30,6 @@ Search for any topic across your repository, inspect 1-hop or 2-hop dependency n
 3. Click **Apply Filters** to update the graph (`GET /api/graph`) or **Reset** to restore the default view.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/04-graph-explorer.png" alt="Graph Explorer with filters rail, React Flow nodes, and Topic Inspector drawer (1080p placeholder)">
+  <img src="../../assets/screenshots/04-graph-explorer.png" alt="Graph Explorer with filters rail, React Flow nodes, and Topic Inspector drawer (4K UHD screenshot)">
   <figcaption>Graph Explorer filtering and neighborhood inspection (<code>./media/screenshots/04-graph-explorer.png</code>).</figcaption>
 </figure>

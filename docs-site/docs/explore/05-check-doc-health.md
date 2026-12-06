@@ -30,6 +30,6 @@ Monitor repository integrity with the Health dashboard to catch orphan topics, b
 3. Alternatively, check the **Semantic Duplicates** section on the same page to merge redundant orphan content.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/05-health.png" alt="Health dashboard KPI cards, broken links, and orphan topics list (1080p placeholder)">
+  <img src="../../assets/screenshots/05-health.png" alt="Health dashboard KPI cards, broken links, and orphan topics list (4K UHD screenshot)">
   <figcaption>DocGraph Health dashboard (<code>./media/screenshots/05-health.png</code>).</figcaption>
 </figure>

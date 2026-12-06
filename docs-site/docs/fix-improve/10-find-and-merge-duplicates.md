@@ -25,6 +25,6 @@ Identify semantically or lexically overlapping DITA topics and consolidate them 
 3. Preview the merge plan and apply the canonical consolidation after review.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/10-duplicates.png" alt="Semantic Duplicates comparison table with similarity scores (1080p placeholder)">
+  <img src="../../assets/screenshots/10-duplicates.png" alt="Semantic Duplicates comparison table with similarity scores (4K UHD screenshot)">
   <figcaption>Duplicates detection view (<code>./media/screenshots/10-duplicates.png</code>).</figcaption>
 </figure>

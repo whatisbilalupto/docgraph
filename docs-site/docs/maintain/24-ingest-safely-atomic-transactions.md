@@ -30,6 +30,6 @@ Commit multi-file DITA batches to SQLite in a single all-or-nothing transaction 
 2. Confirm **Restore Snapshot** (`POST /api/txn/restore`) to replace graph tables atomically with the captured state.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/24-atomic-txn.png" alt="Atomic TXN & Snapshots view showing rollback alert and snapshot restore table (1080p placeholder)">
+  <img src="../../assets/screenshots/24-atomic-txn.png" alt="Atomic TXN & Snapshots view showing rollback alert and snapshot restore table (4K UHD screenshot)">
   <figcaption>Atomic TXN &amp; Snapshots workspace (<code>./media/screenshots/24-atomic-txn.png</code>).</figcaption>
 </figure>

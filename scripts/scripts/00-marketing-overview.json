@@ -1,0 +1,79 @@
+{
+  "video_id": "00-marketing-overview",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "What Is DocGraph? Knowledge Graph Overview",
+  "screenshot": "01-graph-explorer-full.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: DocGraph — DITA Workbench",
+      "route": "/",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:15",
+      "narration": "Documentation breaks silently when one topic edit invalidates dozens of guides, conditional builds, and localized files. DocGraph solves this by parsing your DITA XML with a hardened lxml parser into an embedded SQLite knowledge graph.",
+      "on_screen_action": "Open GraphExplorer showing full dependency graph topology.",
+      "route": "/",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 1200},
+        {"action": "click", "selector": "button[title='Fit view'], button:has-text('Fit')", "optional": true},
+        {"action": "wait", "ms": 1200}
+      ],
+      "capture_screenshot": "01-graph-explorer-full.png"
+    },
+    {
+      "time": "0:15-0:32",
+      "narration": "Open Graph Explorer in the left sidebar to inspect your repository topology interactively. Click any topic node to open the Topic Inspector drawer and trace incoming and outgoing dependencies across one or two hops before making any edit.",
+      "on_screen_action": "Click node, inspect Topic Inspector drawer, toggle 2-hop and 1-hop.",
+      "route": "/",
+      "steps": [
+        {"action": "click", "selector": ".react-flow__node >> nth=0", "optional": true},
+        {"action": "wait", "ms": 900},
+        {"action": "click", "selector": "button:has-text('2-hop')", "optional": true},
+        {"action": "wait", "ms": 1100},
+        {"action": "click", "selector": "button:has-text('1-hop')", "optional": true},
+        {"action": "wait", "ms": 800}
+      ]
+    },
+    {
+      "time": "0:32-0:52",
+      "narration": "Next, switch to Changes and DITAVAL in the sidebar. Preview transitive blast radius, catch broken links that occur only inside specific product editions, and validate attributes against your subjectScheme taxonomy—all before mutating a single file on disk.",
+      "on_screen_action": "Navigate to Changes and DITAVAL views.",
+      "route": "/ditaval",
+      "steps": [
+        {"action": "click", "selector": "[data-nav-id='ChangesPage']"},
+        {"action": "wait", "ms": 1200},
+        {"action": "click", "selector": "[data-nav-id='Ditaval']"},
+        {"action": "wait", "ms": 1200},
+        {"action": "click", "selector": "button:has-text('Validate Taxonomy')", "optional": true},
+        {"action": "wait", "ms": 1000}
+      ]
+    },
+    {
+      "time": "0:52-1:11",
+      "narration": "Explore V3 Governance modules including confidence-gated Auto-Fix, Atomic Transactions, Visual Diff, Smart Review, and offline GraphRAG. With DocGraph, automation proposes changes, the graph validates every link, and humans approve every release.",
+      "on_screen_action": "Visit Auto-Fix, Visual Diff, Smart Review, and GraphRAG views.",
+      "route": "/rag",
+      "steps": [
+        {"action": "click", "selector": "[data-nav-id='AutofixPage']"},
+        {"action": "wait", "ms": 900},
+        {"action": "click", "selector": "[data-nav-id='Diff']"},
+        {"action": "wait", "ms": 900},
+        {"action": "click", "selector": "[data-nav-id='ReviewPage']"},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "[data-nav-id='RagPage']"},
+        {"action": "wait", "ms": 1000}
+      ]
+    },
+    {
+      "time": "1:11-1:15",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Human-in-the-Loop Safe",
+      "steps": []
+    }
+  ]
+}

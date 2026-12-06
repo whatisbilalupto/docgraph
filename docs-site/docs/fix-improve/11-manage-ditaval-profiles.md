@@ -29,6 +29,6 @@ Register `.ditaval` conditional processing profiles, catch links that break only
 2. Pass `?ditaval_profile_id=<id>` to `POST /api/build` to execute a targeted DITA-OT build with `--filter=<ditaval_file>` automatically appended.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/11-ditaval.png" alt="DITAVAL profiles, deliverable link health, and subjectScheme taxonomy validation (1080p placeholder)">
+  <img src="../../assets/screenshots/11-ditaval.png" alt="DITAVAL profiles, deliverable link health, and subjectScheme taxonomy validation (4K UHD screenshot)">
   <figcaption>DITAVAL &amp; Taxonomy Workbench (<code>./media/screenshots/11-ditaval.png</code>).</figcaption>
 </figure>

@@ -24,6 +24,6 @@ Connect GitHub or GitLab webhooks to automatically analyze pull requests, flag b
 3. Select a pending PR and click **Approve PR** (`POST /api/bot/prs/{pr_number}/approve`) or **Reject PR** (`POST /api/bot/prs/{pr_number}/reject`) as an authorized reviewer.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/18-bot.png" alt="PR Bot run inspector showing webhook checks and approval controls (1080p placeholder)">
+  <img src="../../assets/screenshots/18-bot.png" alt="PR Bot run inspector showing webhook checks and approval controls (4K UHD screenshot)">
   <figcaption>PR Bot dashboard (<code>./media/screenshots/18-bot.png</code>).</figcaption>
 </figure>

@@ -27,6 +27,6 @@ Connect a local Ollama, LM Studio, or vLLM server—or an external OpenAI, Claud
 3. Open **Changes** or **Translation** and submit a natural-language prompt via **Propose Change YAML** (`POST /api/agent/propose`)—every proposal remains a draft until validated by the graph and approved by a human.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/23-llm-config.png" alt="Settings LLM tab displaying provider dropdown, Base URL, Model, Temperature, and Test Connection button (1080p placeholder)">
+  <img src="../../assets/screenshots/23-llm-config.png" alt="Settings LLM tab displaying provider dropdown, Base URL, Model, Temperature, and Test Connection button (4K UHD screenshot)">
   <figcaption>LLM Configuration tab in Settings (<code>./media/screenshots/23-llm-config.png</code>).</figcaption>
 </figure>

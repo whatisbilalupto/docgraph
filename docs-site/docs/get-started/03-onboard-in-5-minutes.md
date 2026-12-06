@@ -31,6 +31,6 @@ Connect a DITA documentation repository, build your first SQLite knowledge graph
 3. Click **Rebuild Impacted Maps** if DITA-OT is configured, or drill into the **Orphans List** and **Broken Links** tables.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/03-onboarding.png" alt="Connect Repo onboarding workflow showing indexed topics and maps (1080p placeholder)">
+  <img src="../../assets/screenshots/03-onboarding.png" alt="Connect Repo onboarding workflow showing indexed topics and maps (4K UHD screenshot)">
   <figcaption>Connect Repo onboarding screen (<code>./media/screenshots/03-onboarding.png</code>).</figcaption>
 </figure>

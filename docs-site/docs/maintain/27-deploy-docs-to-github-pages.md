@@ -34,6 +34,6 @@ Build the MkDocs Material Admin Guide cleanly and publish it to `https://whatisb
 3. Wait for the workflow (`mkdocs gh-deploy --force --clean`) to turn green and open `https://whatisbilalupto.github.io/docgraph/`.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/27-deploy-pages.png" alt="MkDocs Material Admin Guide rendered cleanly for GitHub Pages (1080p placeholder)">
+  <img src="../../assets/screenshots/27-deploy-pages.png" alt="MkDocs Material Admin Guide rendered cleanly for GitHub Pages (4K UHD screenshot)">
   <figcaption>Built MkDocs Material Admin Guide (<code>./media/screenshots/27-deploy-pages.png</code>).</figcaption>
 </figure>

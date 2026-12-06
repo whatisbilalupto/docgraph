@@ -30,6 +30,6 @@ Detect layout regressions in rendered HTML5 documentation by saving PNG baseline
 3. Confirm the approval badge updates to `Approved (human)`.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/07-visual-diff.png" alt="Visual Diff dashboard showing baseline save form, pixel diff score, and approve button (1080p placeholder)">
+  <img src="../../assets/screenshots/07-visual-diff.png" alt="Visual Diff dashboard showing baseline save form, pixel diff score, and approve button (4K UHD screenshot)">
   <figcaption>Visual Diff comparison and approval view (<code>./media/screenshots/07-visual-diff.png</code>).</figcaption>
 </figure>

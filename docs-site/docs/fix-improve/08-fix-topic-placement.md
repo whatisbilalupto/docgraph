@@ -24,6 +24,6 @@ Place new or orphaned DITA topics into compatible DITA maps and validate map hie
 2. Run `docgraph validate` or open **Health** to confirm the topic disappears from **Orphans List** and the map parses with zero errors.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/08-placement.png" alt="Placement suggestion UI ranking compatible DITA maps (1080p placeholder)">
+  <img src="../../assets/screenshots/08-placement.png" alt="Placement suggestion UI ranking compatible DITA maps (4K UHD screenshot)">
   <figcaption>Topic Placement suggestions (<code>./media/screenshots/08-placement.png</code>).</figcaption>
 </figure>

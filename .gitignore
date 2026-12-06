@@ -1,6 +1,9 @@
 .venv/
 .venv-docs/
+.venv-video/
 docs-site/site/
+models/
+media/raw_clips/
 __pycache__/
 *.pyc
 .pytest_cache/

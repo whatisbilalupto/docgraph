@@ -29,6 +29,6 @@ Repair typoed DITA `<xref>` or `@conref` targets and normalize XML structure usi
 2. Inspect each logged mutation's `File Path`, `Original -> Fixed` transition, `Confidence`, `Actor`, and `Status`.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/12-autofix.png" alt="Auto-Fix Governance view with preview confidence gate and audit table (1080p placeholder)">
+  <img src="../../assets/screenshots/12-autofix.png" alt="Auto-Fix Governance view with preview confidence gate and audit table (4K UHD screenshot)">
   <figcaption>Auto-Fix Governance workspace (<code>./media/screenshots/12-autofix.png</code>).</figcaption>
 </figure>

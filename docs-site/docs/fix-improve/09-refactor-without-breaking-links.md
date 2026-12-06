@@ -26,6 +26,6 @@ Split oversized topics into focused subtopics or merge redundant topics into a s
 4. Approve and apply the merge, then verify zero broken links in **Health**.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/09-refactor.png" alt="Refactor Split and Merge workflow previewing updated DITA links (1080p placeholder)">
+  <img src="../../assets/screenshots/09-refactor.png" alt="Refactor Split and Merge workflow previewing updated DITA links (4K UHD screenshot)">
   <figcaption>Refactor Split/Merge workspace (<code>./media/screenshots/09-refactor.png</code>).</figcaption>
 </figure>

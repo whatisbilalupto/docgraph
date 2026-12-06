@@ -24,6 +24,6 @@ Connect multiple DITA repositories through `config/repos.yaml`, inspect cross-re
 3. Click **Execute Step** in **Federation** (`POST /api/federation/execute`) after approving each ordered repository PR.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/17-federation.png" alt="Federation multi-repo PR batching and dependency overview (1080p placeholder)">
+  <img src="../../assets/screenshots/17-federation.png" alt="Federation multi-repo PR batching and dependency overview (4K UHD screenshot)">
   <figcaption>Federation multi-repo planner (<code>./media/screenshots/17-federation.png</code>).</figcaption>
 </figure>

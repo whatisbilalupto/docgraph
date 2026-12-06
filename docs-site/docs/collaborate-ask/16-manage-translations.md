@@ -24,6 +24,6 @@ Track element-level XLIFF translation impact across target locales so only modif
 3. Optionally ask the **Translation AI Query** assistant to locate impacted localized strings before opening an update request.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/16-translation.png" alt="Translation Impact view showing locale chips and XLIFF unit status table (1080p placeholder)">
+  <img src="../../assets/screenshots/16-translation.png" alt="Translation Impact view showing locale chips and XLIFF unit status table (4K UHD screenshot)">
   <figcaption>Translation Impact dashboard (<code>./media/screenshots/16-translation.png</code>).</figcaption>
 </figure>

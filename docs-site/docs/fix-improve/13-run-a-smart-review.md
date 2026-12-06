@@ -29,6 +29,6 @@ Evaluate documentation clarity, freshness, lexical duplication, and actionable r
 2. Filter visually across `broken_link`, `stale`, and `readability` recommendations and follow each item's suggested remediation step.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/13-smart-review.png" alt="Smart Review KPI summary cards and Suggestions/Readability tabs (1080p placeholder)">
+  <img src="../../assets/screenshots/13-smart-review.png" alt="Smart Review KPI summary cards and Suggestions/Readability tabs (4K UHD screenshot)">
   <figcaption>Smart Review quality insights (<code>./media/screenshots/13-smart-review.png</code>).</figcaption>
 </figure>

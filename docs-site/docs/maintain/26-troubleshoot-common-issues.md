@@ -29,6 +29,6 @@ Diagnose and resolve ingest rollbacks, DITA-OT build failures, missing topics, a
 3. If an `<xref>` points to a renamed target, open **Auto-Fix**, preview the suggestion, and apply the repair when confidence is `&gt;= 0.85`.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/26-troubleshooting.png" alt="DocGraph Health and Atomic TXN diagnostics panels (1080p placeholder)">
+  <img src="../../assets/screenshots/26-troubleshooting.png" alt="DocGraph Health and Atomic TXN diagnostics panels (4K UHD screenshot)">
   <figcaption>Diagnostics in Health and Atomic TXN (<code>./media/screenshots/26-troubleshooting.png</code>).</figcaption>
 </figure>

@@ -22,6 +22,6 @@ Track every schema edit, change application, RBAC approval, topic split/merge, a
 2. Expand event details to review exact affected file paths and counts before releasing changes.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/19-activity-log.png" alt="Activity Log audit trail table filtered by actor and action (1080p placeholder)">
+  <img src="../../assets/screenshots/19-activity-log.png" alt="Activity Log audit trail table filtered by actor and action (4K UHD screenshot)">
   <figcaption>Activity Log audit trail (<code>./media/screenshots/19-activity-log.png</code>).</figcaption>
 </figure>

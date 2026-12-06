@@ -22,7 +22,7 @@ DocGraph parses DITA XML with a hardened `lxml` parser and stores nodes and edge
 ## Screenshot reference
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/01-graph-explorer-full.png" alt="GraphExplorer full graph view showing DITA topic nodes and dependency edges (1080p placeholder)">
+  <img src="../../assets/screenshots/01-graph-explorer-full.png" alt="GraphExplorer full graph view showing DITA topic nodes and dependency edges (4K UHD screenshot)">
   <figcaption>GraphExplorer full dependency graph (<code>./media/screenshots/01-graph-explorer-full.png</code>).</figcaption>
 </figure>
 

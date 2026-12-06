@@ -29,6 +29,6 @@ Index DITA topic prose into SQLite FTS5, retrieve ranked topics with 1-hop graph
 3. Notice the zero-hallucination guard: unrelated queries cleanly return `"No relevant topics found"` with `0` confidence and zero fabricated sources.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/15-graphrag.png" alt="GraphRAG Knowledge Retrieval screen with extractive answer and 1-hop sources (1080p placeholder)">
+  <img src="../../assets/screenshots/15-graphrag.png" alt="GraphRAG Knowledge Retrieval screen with extractive answer and 1-hop sources (4K UHD screenshot)">
   <figcaption>GraphRAG Knowledge Retrieval (<code>./media/screenshots/15-graphrag.png</code>).</figcaption>
 </figure>

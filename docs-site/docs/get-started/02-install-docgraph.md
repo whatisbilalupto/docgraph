@@ -67,6 +67,6 @@ Install Python, Node.js, and optional local tools, clone the repository, and ver
 2. Open `http://localhost:5173/` in your browser and verify the **Graph Explorer** canvas loads without console errors.
 
 <figure class="dg-shot-wrap">
-  <img src="../../assets/screenshots/02-install-setup.png" alt="DocGraph terminal verification and running local dashboard (1080p placeholder)">
+  <img src="../../assets/screenshots/02-install-setup.png" alt="DocGraph terminal verification and running local dashboard (4K UHD screenshot)">
   <figcaption>Verified local DocGraph server and dashboard (<code>./media/screenshots/02-install-setup.png</code>).</figcaption>
 </figure>

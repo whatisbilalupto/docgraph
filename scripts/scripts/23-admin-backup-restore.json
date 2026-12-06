@@ -1,0 +1,40 @@
+{
+  "video_id": "23-admin-backup-restore",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "25. Back Up and Restore",
+  "screenshot": "25-backup-restore.png",
+  "voice": "am_adam",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Back Up and Restore",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:25",
+      "narration": "Before performing bulk edits, capture an in-database snapshot from Atomic TXN using Create Snapshot, and back up your SQLite database file using SQLite's online backup command alongside your repository config directory.",
+      "on_screen_action": "Open Atomic TXN and inspect Snapshot & Rollback Manager.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/txn"},
+        {"action": "wait", "ms": 1200}
+      ],
+      "capture_screenshot": "25-backup-restore.png"
+    },
+    {
+      "time": "0:25-0:48",
+      "narration": "For graph-level rollback without replacing the file on disk, click Restore Snapshot in Atomic TXN. For full disk recovery, stop uvicorn, restore your backup database and config directory, run docgraph validate, and restart the server.",
+      "on_screen_action": "Scroll to Session Snapshots restore controls.",
+      "steps": [
+        {"action": "scroll", "y": 280},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:48-0:53",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Backup & Restore",
+      "steps": []
+    }
+  ]
+}

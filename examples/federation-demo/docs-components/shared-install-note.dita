@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE concept PUBLIC "-//OASIS//DTD DITA Concept//EN" "concept.dtd">
+<concept id="shared-install-note" product="NimbusX">
+  <title>Shared Installation Prerequisite Note</title>
+  <shortdesc>Common installation prerequisite note for core deployment topics.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <conbody>
+    <note id="prereq-note" type="important">
+      Ensure Python 3.11+ and offline package artifacts are staged prior to installation.
+    </note>
+  </conbody>
+</concept>

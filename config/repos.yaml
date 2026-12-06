@@ -1,0 +1,9 @@
+repos:
+  - name: docs-core
+    path: ../docs-core
+    url: https://github.com/org/docs-core
+    dashboard_url: http://localhost:5173
+  - name: docs-components
+    path: ../docs-components
+    url: https://github.com/org/docs-components
+    dashboard_url: http://localhost:5174

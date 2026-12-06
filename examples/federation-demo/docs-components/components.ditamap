@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="components_map" product="NimbusX" version="3.0">
+  <title>NimbusX Shared Components</title>
+  <topicref href="shared-warning.dita"/>
+  <topicref href="shared-install-note.dita"/>
+</map>

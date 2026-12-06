@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE concept PUBLIC "-//OASIS//DTD DITA Concept//EN" "concept.dtd">
+<concept id="shared-warning" product="NimbusX">
+  <title>Shared Security Warning</title>
+  <shortdesc>Reusable security warning note referenced across documentation repositories.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <conbody>
+    <note id="security-note" type="warning">
+      Always rotate API tokens and verify TLS certificates before enabling remote access.
+    </note>
+  </conbody>
+</concept>

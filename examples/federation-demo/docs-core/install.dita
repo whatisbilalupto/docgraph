@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE task PUBLIC "-//OASIS//DTD DITA Task//EN" "task.dtd">
+<task id="install" product="NimbusX">
+  <title>Install NimbusX Core</title>
+  <shortdesc>Step-by-step installation instructions for NimbusX Core.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <taskbody>
+    <prereq>
+      <note conref="../docs-components/shared-warning.dita#shared-warning/security-note"/>
+      <note conref="../docs-components/shared-install-note.dita#shared-install-note/prereq-note"/>
+    </prereq>
+    <steps>
+      <step>
+        <cmd>Run <cmdname>nimbusx install</cmdname> on the target node.</cmd>
+      </step>
+    </steps>
+  </taskbody>
+</task>

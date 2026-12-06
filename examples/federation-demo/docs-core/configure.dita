@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE task PUBLIC "-//OASIS//DTD DITA Task//EN" "task.dtd">
+<task id="configure" product="NimbusX">
+  <title>Configure NimbusX Core</title>
+  <shortdesc>Post-installation security and service configuration for NimbusX Core.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <othermeta name="status" content="active"/>
+    </metadata>
+  </prolog>
+  <taskbody>
+    <context>
+      <p>
+        Review the <xref href="docs-components:shared-warning.dita#shared-warning">Shared Security Warning</xref>
+        before updating production credentials.
+      </p>
+      <note conref="../docs-components/shared-install-note.dita#shared-install-note/prereq-note"/>
+    </context>
+    <steps>
+      <step>
+        <cmd>Execute <cmdname>nimbusx configure --secure</cmdname> to apply defaults.</cmd>
+      </step>
+    </steps>
+  </taskbody>
+</task>

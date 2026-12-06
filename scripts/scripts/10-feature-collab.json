@@ -1,0 +1,45 @@
+{
+  "video_id": "10-feature-collab",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "14. Collaborate on Docs",
+  "screenshot": "14-collab.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Collaborate on Docs",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "Select Collaboration under V3 Governance in the left sidebar. Under Add Review Comment, enter a Topic ID, Author, and Comment Body, then click Post Comment. Locate open threads in Topic Review Comments and click Resolve to record the resolver in SQLite.",
+      "on_screen_action": "Open Collaboration, post a comment, and resolve a thread.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/collab"},
+        {"action": "wait", "ms": 1000},
+        {"action": "fill", "selector": "input[placeholder*='Topic ID']", "value": "admin_api"},
+        {"action": "fill", "selector": "input[placeholder*='Author']", "value": "alice"},
+        {"action": "fill", "selector": "textarea[placeholder*='DITA review'], input[placeholder*='DITA review']", "value": "Verified API endpoint examples."},
+        {"action": "click", "selector": "button:has-text('Post Comment')", "optional": true},
+        {"action": "wait", "ms": 1000}
+      ],
+      "capture_screenshot": "14-collab.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "In Edit Lock Manager, enter a Topic ID and User, then click Acquire Lock to reserve exclusive editing rights for 15 minutes; competing users receive an HTTP 409 conflict notice. Click Unlock when finished, and use Broadcast Presence to see who is online.",
+      "on_screen_action": "Scroll to Edit Lock Manager and Presence controls.",
+      "steps": [
+        {"action": "scroll", "y": 320},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Collaboration",
+      "steps": []
+    }
+  ]
+}

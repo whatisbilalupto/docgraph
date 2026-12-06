@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="prereqs" product="NimbusX" status="published">
+  <title>Installation Prerequisites</title>
+  <shortdesc>System requirements before installing NimbusX 3.0.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="administrator"/>
+    </metadata>
+  </prolog>
+  <body>
+    <note conref="shared-warning.dita#shared-warning/backup-note"/>
+    <p>Verify host dependencies for <keyword keyref="product-name"/> before proceeding to <xref href="install-v3.dita">Installing NimbusX v3</xref>.</p>
+  </body>
+</topic>

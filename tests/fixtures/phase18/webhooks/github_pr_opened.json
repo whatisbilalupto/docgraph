@@ -1,0 +1,31 @@
+{
+  "action": "opened",
+  "number": 108,
+  "pull_request": {
+    "number": 108,
+    "title": "Update install-v3 CLI flag documentation",
+    "state": "open",
+    "html_url": "https://github.com/acme/nimbusx-docs/pull/108",
+    "user": {
+      "login": "alice-writer"
+    },
+    "head": {
+      "ref": "feat/install-v3-docs",
+      "sha": "deadbeef1818"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "000111222333"
+    }
+  },
+  "repository": {
+    "full_name": "acme/nimbusx-docs",
+    "name": "nimbusx-docs",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "alice-writer"
+  }
+}

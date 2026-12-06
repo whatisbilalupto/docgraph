@@ -28,6 +28,7 @@ from docgraph.graph.store import GraphStore, _resolve_target_path
 from docgraph.indexer.indexer import DITA_EXTENSIONS, RepoIndexer
 from docgraph.parser.dita_parser import safe_parse_dita_file
 from docgraph.parser.models import ParsedMap, ParsedTopic
+from docgraph.publish import build_impacted_maps
 from docgraph.validator.models import IssueCode
 from docgraph.validator.validator import DitaValidator
 
@@ -111,16 +112,23 @@ def format_impact_comment(
     impact_box = "x" if approved_impact else " "
     conref_box = "x" if approved_conrefs else " "
     base = (dashboard_base_url or "http://localhost:5173").rstrip("/")
-    return (
-        "DocGraph Impact\n"
-        f"- Impacted: {parsed.impacted_topics} topics, {parsed.impacted_links} links\n"
-        f"- Broken links: {parsed.broken_links}\n"
-        f"- Deprecated in active map: {parsed.deprecated_in_active_map}\n"
-        f"- Conrefs need review: {parsed.conrefs_need_review}\n"
-        f"- [{impact_box}] Approve Impact\n"
-        f"- [{conref_box}] Approve Conrefs\n"
-        f"[View Graph in Dashboard]({base}/?pr={pr_number})"
+    lines = [
+        "DocGraph Impact",
+        f"- Impacted: {parsed.impacted_topics} topics, {parsed.impacted_links} links",
+        f"- Broken links: {parsed.broken_links}",
+        f"- Deprecated in active map: {parsed.deprecated_in_active_map}",
+        f"- Conrefs need review: {parsed.conrefs_need_review}",
+    ]
+    if parsed.build_summary:
+        lines.append(f"- {parsed.build_summary}")
+    lines.extend(
+        [
+            f"- [{impact_box}] Approve Impact",
+            f"- [{conref_box}] Approve Conrefs",
+            f"[View Graph in Dashboard]({base}/?pr={pr_number})",
+        ]
     )
+    return "\n".join(lines)
 
 
 def _is_dita_file(path_str: str) -> bool:
@@ -1139,6 +1147,27 @@ def create_bot_router(
                 )
         finally:
             lock.release()
+
+        target_dita_files = summary.changed_dita_files or [
+            f for f in changed_files if _is_dita_file(f)
+        ]
+        if target_dita_files and resolved_db.exists():
+            try:
+                batch_build = await asyncio.to_thread(
+                    build_impacted_maps,
+                    target_dita_files,
+                    resolved_db,
+                    resolved_repo,
+                )
+                if batch_build.impacted_maps or batch_build.builds:
+                    summary = summary.model_copy(
+                        update={
+                            "build_summary": batch_build.summary,
+                            "build_reports": [b.to_dict() for b in batch_build.builds],
+                        }
+                    )
+            except Exception:
+                pass
 
         comment_md = format_impact_comment(
             summary,

@@ -130,7 +130,7 @@ def _render_card_png(title: str, subtitle: str, badge: str, out_png: Path) -> No
 </body>
 </html>"""
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, args=["--disable-gpu", "--disable-dev-shm-usage"])
         try:
             page = browser.new_page(viewport={"width": CAPTURE_WIDTH, "height": CAPTURE_HEIGHT})
             page.set_content(html, wait_until="load")
@@ -210,7 +210,7 @@ def capture_video_script(script_path: Path) -> dict[str, Any]:
     captured_segments: list[dict[str, Any]] = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, args=["--disable-gpu", "--disable-dev-shm-usage"])
         try:
             for idx, seg in enumerate(spec.get("segments", [])):
                 narration = (seg.get("narration") or "").strip()

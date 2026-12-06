@@ -45,6 +45,11 @@ from docgraph.refactor import (
     merge_topics,
     split_topic,
 )
+from docgraph.semantic import (
+    find_semantic_duplicates,
+    reindex_embeddings,
+    suggest_placement_semantic,
+)
 from docgraph.validator import IssueCode, validate_repo
 
 _BROKEN_LINK_CODES = {
@@ -532,10 +537,45 @@ def create_app(
         finally:
             store.close()
 
-    @app.get("/api/placement")
-    def get_placement(new_topic: str = Query(...)) -> dict[str, Any]:
+    @app.get("/api/duplicates")
+    def get_duplicates(
+        mode: str = Query(default="semantic"),
+        threshold: float = Query(default=0.85, ge=0.0, le=1.0),
+    ) -> dict[str, Any]:
         store = _get_store()
         try:
+            res = find_semantic_duplicates(
+                store,
+                threshold=threshold,
+                repo_path=resolved_repo,
+                mode=mode,
+            )
+            return res.to_dict()
+        finally:
+            store.close()
+
+    @app.post("/api/embed/reindex")
+    def post_embed_reindex() -> dict[str, Any]:
+        store = _get_store()
+        try:
+            res = reindex_embeddings(store, repo_path=resolved_repo)
+            return res.to_dict()
+        finally:
+            store.close()
+
+    @app.get("/api/placement")
+    def get_placement(
+        new_topic: str = Query(...),
+        mode: str = Query(default="lexical"),
+    ) -> dict[str, Any]:
+        store = _get_store()
+        try:
+            if str(mode or "lexical").strip().lower() == "semantic":
+                return suggest_placement_semantic(
+                    store,
+                    new_topic,
+                    repo_path=resolved_repo,
+                )
             proposal = suggest_placement(store, new_topic, repo_path=resolved_repo)
             return proposal.to_dict()
         except FileNotFoundError as exc:
@@ -544,7 +584,10 @@ def create_app(
             store.close()
 
     @app.post("/api/placement/upload")
-    async def post_placement_upload(request: Request) -> dict[str, Any]:
+    async def post_placement_upload(
+        request: Request,
+        mode: str = Query(default="lexical"),
+    ) -> dict[str, Any]:
         content_type = (request.headers.get("content-type") or "").lower()
         filename = "uploaded-topic.dita"
         raw_bytes: bytes = b""
@@ -590,6 +633,12 @@ def create_app(
 
         store = _get_store()
         try:
+            if str(mode or "lexical").strip().lower() == "semantic":
+                return suggest_placement_semantic(
+                    store,
+                    target_path,
+                    repo_path=resolved_repo,
+                )
             proposal = suggest_placement(store, target_path, repo_path=resolved_repo)
             return proposal.to_dict()
         finally:

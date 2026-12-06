@@ -125,6 +125,13 @@ class GraphStore:
                     value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS topic_embeddings (
+                    topic_id TEXT PRIMARY KEY,
+                    embedding BLOB,
+                    model TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT ''
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_topics_file_path ON topics(file_path);
                 CREATE INDEX IF NOT EXISTS idx_topics_prod_ver ON topics(product, version);
                 CREATE INDEX IF NOT EXISTS idx_maps_file_path ON maps(file_path);

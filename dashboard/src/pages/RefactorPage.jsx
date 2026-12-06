@@ -11,8 +11,8 @@ targets:
     elements:
       - sec-steps`;
 
-export default function RefactorPage({ onOpenTopic }) {
-  const [activeTab, setActiveTab] = useState("split");
+export default function RefactorPage({ onOpenTopic, initialMergePlan }) {
+  const [activeTab, setActiveTab] = useState(initialMergePlan ? "merge" : "split");
   const [role, setRole] = useState("lead");
   const [topics, setTopics] = useState([]);
 
@@ -22,9 +22,15 @@ export default function RefactorPage({ onOpenTopic }) {
   const [splitResult, setSplitResult] = useState(null);
 
   // Merge state
-  const [canonicalTopic, setCanonicalTopic] = useState("");
-  const [deprecatedInput, setDeprecatedInput] = useState("");
-  const [redirectEnabled, setRedirectEnabled] = useState(true);
+  const [canonicalTopic, setCanonicalTopic] = useState(
+    initialMergePlan?.canonical_topic || ""
+  );
+  const [deprecatedInput, setDeprecatedInput] = useState(
+    (initialMergePlan?.deprecated_topics || []).join("\n")
+  );
+  const [redirectEnabled, setRedirectEnabled] = useState(
+    initialMergePlan?.redirect !== undefined ? Boolean(initialMergePlan.redirect) : true
+  );
   const [archiveMap, setArchiveMap] = useState("");
   const [mergeResult, setMergeResult] = useState(null);
   const [blockedInfo, setBlockedInfo] = useState(null);
@@ -32,6 +38,21 @@ export default function RefactorPage({ onOpenTopic }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (initialMergePlan) {
+      setActiveTab("merge");
+      if (initialMergePlan.canonical_topic) {
+        setCanonicalTopic(initialMergePlan.canonical_topic);
+      }
+      if (Array.isArray(initialMergePlan.deprecated_topics)) {
+        setDeprecatedInput(initialMergePlan.deprecated_topics.join("\n"));
+      }
+      if (initialMergePlan.redirect !== undefined) {
+        setRedirectEnabled(Boolean(initialMergePlan.redirect));
+      }
+    }
+  }, [initialMergePlan]);
 
   useEffect(() => {
     apiGet("/topics", { limit: 200 })

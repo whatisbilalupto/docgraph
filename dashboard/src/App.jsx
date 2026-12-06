@@ -15,9 +15,26 @@ import BotPage from "./pages/BotPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
 import OnboardingPage from "./pages/OnboardingPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
+import Ditaval from "./pages/Ditaval.jsx";
+import Diff from "./pages/Diff.jsx";
+
+const PAGE_ROUTES = {
+  Ditaval: "/ditaval",
+  Diff: "/diff",
+};
+
+function resolveInitialPage() {
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path === "/ditaval") return "Ditaval";
+  if (path === "/diff") return "Diff";
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("pr")) return "BotPage";
+  if (params.get("page")) return params.get("page");
+  return "GraphExplorer";
+}
 
 export default function App() {
-  const [activePage, setActivePage] = useState("GraphExplorer");
+  const [activePage, setActivePage] = useState(resolveInitialPage);
   const [focusedTopicId, setFocusedTopicId] = useState("");
   const [placementTopicPath, setPlacementTopicPath] = useState("");
   const [initialMergePlan, setInitialMergePlan] = useState(null);
@@ -26,13 +43,22 @@ export default function App() {
   const [repoName, setRepoName] = useState("docgraph");
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("pr")) {
-      setActivePage("BotPage");
-    } else if (params.get("page")) {
-      setActivePage(params.get("page"));
-    }
+    const onPopState = () => {
+      setActivePage(resolveInitialPage());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
+  const handleSelectPage = (pageId) => {
+    setActivePage(pageId);
+    const nextPath = PAGE_ROUTES[pageId] || "/";
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+  };
+
+  useEffect(() => {
     apiGet("/health")
       .then((h) => {
         const c = h?.counts || {};
@@ -87,7 +113,7 @@ export default function App() {
       <div className="flex h-screen w-screen overflow-hidden bg-surface-container text-on-surface">
         <Sidebar
           activePage={activePage}
-          onSelectPage={setActivePage}
+          onSelectPage={handleSelectPage}
           counts={sidebarCounts}
           repoName={repoName}
         />
@@ -95,7 +121,7 @@ export default function App() {
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <Topbar
             activePage={activePage}
-            onSelectPage={setActivePage}
+            onSelectPage={handleSelectPage}
             onOpenTopic={handleOpenTopicInGraph}
             notifications={notifications}
             alertCount={sidebarCounts.health || 0}
@@ -103,10 +129,10 @@ export default function App() {
 
           <main className={`flex-1 min-h-0 ${isFullBleed ? "overflow-hidden" : "overflow-y-auto p-6"}`}>
             {activePage === "GraphExplorer" && (
-              <GraphExplorer initialTopicId={focusedTopicId} onNavigate={setActivePage} />
+              <GraphExplorer initialTopicId={focusedTopicId} onNavigate={handleSelectPage} />
             )}
             {activePage === "ChangesPage" && (
-              <ChangesPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />
+              <ChangesPage onOpenTopic={handleOpenTopicInGraph} onNavigate={handleSelectPage} />
             )}
             {activePage === "PlacementPage" && (
               <PlacementPage initialTopicPath={placementTopicPath} />
@@ -120,7 +146,7 @@ export default function App() {
             {activePage === "HealthPage" && (
               <HealthPage
                 onOpenTopic={handleOpenTopicInGraph}
-                onNavigate={setActivePage}
+                onNavigate={handleSelectPage}
                 onSuggestPlacement={handleSuggestPlacement}
                 onPrepareMerge={handlePrepareMerge}
               />
@@ -137,7 +163,9 @@ export default function App() {
             {activePage === "MultiRepoPage" && <MultiRepoPage />}
             {activePage === "BotPage" && <BotPage />}
             {activePage === "ActivityLogPage" && <ActivityLogPage />}
-            {activePage === "OnboardingPage" && <OnboardingPage onNavigate={setActivePage} />}
+            {activePage === "Ditaval" && <Ditaval />}
+            {activePage === "Diff" && <Diff />}
+            {activePage === "OnboardingPage" && <OnboardingPage onNavigate={handleSelectPage} />}
             {activePage === "SettingsPage" && <SettingsPage />}
           </main>
         </div>

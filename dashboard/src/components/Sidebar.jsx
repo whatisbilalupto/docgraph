@@ -22,6 +22,13 @@ const NAV_GROUPS = [
     ],
   },
   {
+    title: "V3 Governance",
+    items: [
+      { id: "Ditaval", label: "DITAVAL", icon: "filter_alt" },
+      { id: "Diff", label: "Visual Diff", icon: "compare" },
+    ],
+  },
+  {
     title: "Workspace",
     items: [
       { id: "OnboardingPage", label: "Connect Repo", icon: "folder_open" },

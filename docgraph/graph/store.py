@@ -150,6 +150,79 @@ class GraphStore:
                     UNIQUE(repo_id, attribute, file_path)
                 );
 
+                CREATE TABLE IF NOT EXISTS visual_baselines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    topic_id TEXT NOT NULL,
+                    viewport TEXT NOT NULL DEFAULT '1280x800',
+                    image_path TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(repo_id, topic_id, viewport)
+                );
+
+                CREATE TABLE IF NOT EXISTS visual_diffs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    topic_id TEXT NOT NULL,
+                    viewport TEXT NOT NULL DEFAULT '1280x800',
+                    baseline_id INTEGER,
+                    current_path TEXT NOT NULL DEFAULT '',
+                    diff_image_path TEXT NOT NULL DEFAULT '',
+                    diff_score REAL NOT NULL DEFAULT 0.0,
+                    diff_pixels INTEGER NOT NULL DEFAULT 0,
+                    total_pixels INTEGER NOT NULL DEFAULT 0,
+                    threshold REAL NOT NULL DEFAULT 0.1,
+                    passed INTEGER NOT NULL DEFAULT 0,
+                    approved INTEGER NOT NULL DEFAULT 0,
+                    approved_by TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS autofix_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    file_path TEXT NOT NULL,
+                    fix_type TEXT NOT NULL,
+                    original_value TEXT NOT NULL DEFAULT '',
+                    fixed_value TEXT NOT NULL DEFAULT '',
+                    confidence REAL NOT NULL DEFAULT 0.0,
+                    status TEXT NOT NULL DEFAULT 'applied',
+                    actor TEXT NOT NULL DEFAULT 'autofix',
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS collab_comments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    topic_id TEXT NOT NULL,
+                    anchor TEXT NOT NULL DEFAULT '',
+                    author TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    resolved INTEGER NOT NULL DEFAULT 0,
+                    resolved_by TEXT NOT NULL DEFAULT '',
+                    resolved_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS collab_locks (
+                    topic_id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    acquired_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS txn_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    label TEXT NOT NULL DEFAULT '',
+                    snapshot_json TEXT NOT NULL,
+                    topic_count INTEGER NOT NULL DEFAULT 0,
+                    edge_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_topics_file_path ON topics(file_path);
                 CREATE INDEX IF NOT EXISTS idx_topics_prod_ver ON topics(product, version);
                 CREATE INDEX IF NOT EXISTS idx_maps_file_path ON maps(file_path);

@@ -12,6 +12,8 @@ const PAGE_META = {
   MultiRepoPage: { title: "Federation", subtitle: "Cross-repository graph & ordered PR batching" },
   BotPage: { title: "PR Bot", subtitle: "Automated GitHub / GitLab webhook checks" },
   ActivityLogPage: { title: "Activity Log", subtitle: "Audited changes, approvals & operations" },
+  Ditaval: { title: "DITAVAL & Taxonomy", subtitle: "Per-deliverable filtering and subjectScheme validation" },
+  Diff: { title: "Visual Diff", subtitle: "HTML5 PNG baseline comparison and diff approvals" },
   OnboardingPage: { title: "Connect Repo", subtitle: "Repository connection & indexing setup" },
   SettingsPage: { title: "Settings", subtitle: "LLM, Embeddings, RBAC, PR Bot & DITA-OT" },
 };

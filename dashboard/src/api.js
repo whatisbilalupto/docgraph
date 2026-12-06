@@ -58,3 +58,50 @@ export async function apiUploadFile(path, file) {
   });
   return handleResponse(resp);
 }
+
+// DITAVAL & Taxonomy APIs
+export async function parseDitaval(repoId = 1, filePath, name) {
+  return apiPostJson("/ditaval/parse", {
+    repo_id: repoId,
+    file_path: filePath,
+    ...(name ? { name } : {}),
+  });
+}
+
+export async function listDitavalProfiles(repoId = 1) {
+  return apiGet("/ditaval/profiles", { repo_id: repoId });
+}
+
+export async function validateTaxonomy(repoId = 1) {
+  return apiPostJson("/taxonomy/validate", { repo_id: repoId });
+}
+
+export async function runProfileHealth(ditavalProfileId) {
+  return apiPostJson(`/health?ditaval_profile_id=${encodeURIComponent(ditavalProfileId)}`, {});
+}
+
+export async function runProfileImpact(changePayload, ditavalProfileId) {
+  const query = ditavalProfileId ? `?ditaval_profile_id=${encodeURIComponent(ditavalProfileId)}` : "";
+  return apiPostJson(`/impact${query}`, changePayload);
+}
+
+// Visual Diff APIs
+export async function saveDiffBaseline(payload) {
+  return apiPostJson("/diff/baseline", payload);
+}
+
+export async function listDiffBaselines(params = {}) {
+  return apiGet("/diff/baselines", params);
+}
+
+export async function compareDiff(payload) {
+  return apiPostJson("/diff/compare", payload);
+}
+
+export async function listDiffResults(params = {}) {
+  return apiGet("/diff/results", params);
+}
+
+export async function approveDiff(payload) {
+  return apiPostJson("/diff/approve", payload);
+}

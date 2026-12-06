@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 import httpx
 
+from docgraph.auth import submit_approval
 from docgraph.bot.config import BotConfig, load_bot_config
 from docgraph.bot.models import BotCommentCommand, BotImpactSummary, BotRunRecord, BotRunStatus
 from docgraph.graph.models import EdgeType, normalize_path
@@ -1255,12 +1256,31 @@ def create_bot_router(
         existing = run_store.get_run(pr_number, provider=provider, repo=repo)
         changed_count = len(existing.changed_files) if existing is not None else 0
         role = _resolve_role(commenter)
-        if not active_config.is_role_authorized(role, changed_file_count=changed_count):
-            required_label = "Admin" if changed_count > active_config.max_pr_files else "Lead"
-            blocked_msg = (
-                f"Blocked: Need {required_label} approval before DocGraph can apply changes "
-                f"for PR #{pr_number} (user '{commenter}' has role '{role}')."
-            )
+        pr_change_id = f"{provider}-{pr_number}"
+        proposer = existing.author if existing is not None else ""
+        approval_res = submit_approval(
+            resolved_db,
+            change_id=pr_change_id,
+            approver=commenter or role,
+            role=role,
+            proposer=proposer,
+            action_type="bot_pr",
+            file_count=changed_count,
+            repo_path=resolved_repo,
+            require_lead_for_bot=True,
+        )
+        if not approval_res.allowed:
+            if approval_res.requires_admin or approval_res.requires_lead:
+                blocked_msg = (
+                    f"Blocked: {approval_res.detail} before DocGraph can apply changes "
+                    f"for PR #{pr_number} (user '{commenter}' has role '{role}'). "
+                    f"Chain: {approval_res.chain}"
+                )
+            else:
+                blocked_msg = (
+                    f"Blocked: Need Lead approval ({approval_res.detail}) before DocGraph can apply changes "
+                    f"for PR #{pr_number} (user '{commenter}' has role '{role}')."
+                )
             await client.post_comment(
                 provider,
                 repo,
@@ -1280,6 +1300,10 @@ def create_bot_router(
                     "status": BotRunStatus.BLOCKED_RBAC.value,
                     "role": role,
                     "message": blocked_msg,
+                    "detail": approval_res.detail,
+                    "chain": approval_res.chain,
+                    "requires_admin": approval_res.requires_admin,
+                    "requires_lead": approval_res.requires_lead,
                     "run": record.model_dump(mode="json"),
                 },
             )
@@ -1535,19 +1559,43 @@ def create_bot_router(
             effective_role = "writer"
 
         changed_count = len(existing.changed_files) if existing is not None else 0
-        if not active_config.is_role_authorized(effective_role, changed_file_count=changed_count):
-            required_label = "Admin" if changed_count > active_config.max_pr_files else "Lead"
+        if existing is None:
+            if not active_config.is_role_authorized(effective_role, changed_file_count=changed_count):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": f"Need Lead approval (current role: '{effective_role}').",
+                        "status": BotRunStatus.BLOCKED_RBAC.value,
+                        "role": effective_role,
+                    },
+                )
+            raise HTTPException(status_code=404, detail=f"PR #{pr_number} not found in bot_runs.")
+
+        pr_change_id = f"{existing.provider}-{existing.pr_number}"
+        approval_res = submit_approval(
+            resolved_db,
+            change_id=pr_change_id,
+            approver=actor or effective_role,
+            role=effective_role,
+            proposer=existing.author,
+            action_type="bot_pr",
+            file_count=changed_count,
+            repo_path=resolved_repo,
+            require_lead_for_bot=True,
+        )
+        if not approval_res.allowed:
             return JSONResponse(
                 status_code=403,
                 content={
-                    "detail": f"Need {required_label} approval (current role: '{effective_role}').",
+                    "detail": approval_res.detail,
                     "status": BotRunStatus.BLOCKED_RBAC.value,
                     "role": effective_role,
+                    "chain": approval_res.chain,
+                    "requires_admin": approval_res.requires_admin,
+                    "requires_lead": approval_res.requires_lead,
+                    "approvals": [a.model_dump(mode="json") for a in approval_res.approvals],
                 },
             )
-
-        if existing is None:
-            raise HTTPException(status_code=404, detail=f"PR #{pr_number} not found in bot_runs.")
 
         approve_conrefs = bool(payload.get("approve_conrefs", False))
         summary_obj = (
@@ -1609,6 +1657,8 @@ def create_bot_router(
             content={
                 "status": BotRunStatus.APPROVED.value,
                 "role": effective_role,
+                "chain": approval_res.chain,
+                "approvals": [a.model_dump(mode="json") for a in approval_res.approvals],
                 "apply": apply_res,
                 "run": updated.model_dump(mode="json"),
             },

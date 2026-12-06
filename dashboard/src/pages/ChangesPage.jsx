@@ -18,6 +18,31 @@ const BUCKETS = [
   { key: "needs-screenshot", label: "Needs Screenshot", color: "#3b82f6" },
 ];
 
+const DEFAULT_RBAC_USERS = [
+  { user: "alice", role: "writer", label: "alice (writer)" },
+  { user: "bob", role: "lead", label: "bob (lead)" },
+  { user: "carol", role: "admin", label: "carol (admin)" },
+];
+
+function extractYamlField(yamlText, key) {
+  const re = new RegExp(`^\\s*${key}\\s*:\\s*["']?([^"'\\r\\n#]+)["']?`, "m");
+  const m = String(yamlText || "").match(re);
+  return m ? m[1].trim() : "";
+}
+
+function WorkflowBadge({ status }) {
+  const norm = String(status || "draft").toLowerCase();
+  const cls =
+    norm === "approved" || norm === "applied" || norm === "merged"
+      ? "badge-green"
+      : norm === "rejected"
+      ? "badge-red"
+      : norm === "pending-review"
+      ? "badge-yellow"
+      : "badge-grey";
+  return <span className={`badge ${cls}`}>{norm}</span>;
+}
+
 function ClassificationBadge({ value }) {
   const cls =
     value === "auto-fixable"
@@ -112,12 +137,79 @@ export default function ChangesPage({ onOpenTopic }) {
   const [aiProposal, setAiProposal] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [rbacUsers, setRbacUsers] = useState(DEFAULT_RBAC_USERS);
+  const [selectedUser, setSelectedUser] = useState("alice");
+  const [proposer, setProposer] = useState("alice");
+  const [approvalInfo, setApprovalInfo] = useState(null);
+
+  const currentUserObj = useMemo(
+    () => rbacUsers.find((u) => u.user === selectedUser) || { user: selectedUser, role: "writer" },
+    [rbacUsers, selectedUser]
+  );
+
+  const currentChangeId = useMemo(
+    () => impact?.change_id || extractYamlField(yamlText, "change_id") || "CHG-DRAFT",
+    [impact, yamlText]
+  );
+  const currentActionType = useMemo(
+    () => impact?.change_type || extractYamlField(yamlText, "type") || "edit",
+    [impact, yamlText]
+  );
+  const currentFileCount = useMemo(
+    () => Number(impact?.total_impacted ?? 0),
+    [impact]
+  );
+
+  const loadApprovals = async (cid) => {
+    try {
+      const res = await apiGet("/approvals", cid ? { change_id: cid } : {});
+      if (cid) {
+        setApprovalInfo(res);
+      }
+      if (res.rbac_users && typeof res.rbac_users === "object") {
+        const list = Object.entries(res.rbac_users).map(([user, role]) => ({
+          user,
+          role,
+          label: `${user} (${role})`,
+        }));
+        if (list.length > 0) setRbacUsers(list);
+      }
+    } catch {
+      // ignore initial load errors
+    }
+  };
 
   useEffect(() => {
     apiGet("/changes/presets")
       .then((res) => setPresets(res.presets || []))
       .catch(() => {});
+    loadApprovals("");
   }, []);
+
+  useEffect(() => {
+    if (currentChangeId) {
+      loadApprovals(currentChangeId);
+    }
+  }, [currentChangeId]);
+
+  const roleInsufficientWarning = useMemo(() => {
+    const role = currentUserObj.role;
+    if (role === "writer" && proposer && currentUserObj.user === proposer && currentFileCount > 0) {
+      return "Writers cannot approve their own changes.";
+    }
+    if (currentFileCount > 50 && role !== "admin") {
+      return role === "writer"
+        ? "Need Lead + Admin approval for >50 files."
+        : "Lead can record first approval; Admin approval also required for >50 files.";
+    }
+    if (currentFileCount >= 20 && role === "writer") {
+      return "Lead approval required for 20-50 files.";
+    }
+    if (["split", "merge", "deprecate"].includes(currentActionType) && role === "writer") {
+      return `Lead approval required for ${currentActionType}.`;
+    }
+    return "";
+  }, [currentUserObj, proposer, currentFileCount, currentActionType]);
 
   const impactedTopics = useMemo(() => impact?.impacted_topics || [], [impact]);
 
@@ -131,6 +223,7 @@ export default function ChangesPage({ onOpenTopic }) {
     try {
       const data = await apiPostJson("/impact", { yaml: yamlText });
       setImpact(data);
+      await loadApprovals(data.change_id);
     } catch (err) {
       setError(err.message || "Impact analysis failed");
     } finally {
@@ -157,6 +250,54 @@ export default function ChangesPage({ onOpenTopic }) {
     }
   };
 
+  const handleRbacApprove = async () => {
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await apiPostJson("/approve", {
+        change_id: currentChangeId,
+        approver: currentUserObj.user,
+        role: currentUserObj.role,
+        proposer,
+        action_type: currentActionType,
+        file_count: currentFileCount,
+      });
+      setApprovalInfo(data);
+      setNotice(`Approved ${data.change_id} by ${data.approver} (${data.role}). Chain: ${data.chain}`);
+    } catch (err) {
+      if (err.data && (err.data.chain || err.data.approvals)) {
+        setApprovalInfo(err.data);
+      }
+      setError(err.message || "Approval blocked by RBAC policy");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRbacReject = async () => {
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await apiPostJson("/reject", {
+        change_id: currentChangeId,
+        approver: currentUserObj.user,
+        role: currentUserObj.role,
+        proposer,
+        action_type: currentActionType,
+        file_count: currentFileCount,
+        reason: `Rejected in Dashboard by ${currentUserObj.user} (${currentUserObj.role})`,
+      });
+      setApprovalInfo(data);
+      setNotice(`Rejected ${data.change_id}. Status set to ${data.status}.`);
+    } catch (err) {
+      setError(err.message || "Rejection failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleApproveApply = async () => {
     setLoading(true);
     setError("");
@@ -170,10 +311,13 @@ export default function ChangesPage({ onOpenTopic }) {
         yaml: yamlText,
         dry_run: false,
         approval: true,
+        actor: currentUserObj.user,
+        role: currentUserObj.role,
         human_override: overrideText,
       });
       setApplyResult(data);
-      setNotice(`Approved & applied change ${data.change_id}. Created ${data.prs?.length || 0} PR branch(es).`);
+      await loadApprovals(data.change_id || currentChangeId);
+      setNotice(`Applied change ${data.change_id}. Created ${data.prs?.length || 0} PR branch(es).`);
     } catch (err) {
       setError(err.message || "Apply failed");
     } finally {
@@ -318,6 +462,43 @@ export default function ChangesPage({ onOpenTopic }) {
             value={yamlText}
             onChange={(e) => setYamlText(e.target.value)}
           />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <label style={{ fontSize: 12, fontWeight: 600 }} htmlFor="rbac-user-select">
+              Reviewer:
+            </label>
+            <select
+              id="rbac-user-select"
+              className="select"
+              value={selectedUser}
+              onChange={(e) => setSelectedUser(e.target.value)}
+            >
+              {rbacUsers.map((u) => (
+                <option key={u.user} value={u.user}>
+                  {u.label}
+                </option>
+              ))}
+            </select>
+            <label style={{ fontSize: 12, fontWeight: 600 }} htmlFor="rbac-proposer-select">
+              Proposer:
+            </label>
+            <select
+              id="rbac-proposer-select"
+              className="select"
+              value={proposer}
+              onChange={(e) => setProposer(e.target.value)}
+            >
+              {rbacUsers.map((u) => (
+                <option key={u.user} value={u.user}>
+                  {u.user}
+                </option>
+              ))}
+            </select>
+          </div>
+          {roleInsufficientWarning && (
+            <div className="alert alert-info" style={{ margin: 0 }}>
+              RBAC policy note ({currentUserObj.user} / {currentUserObj.role}): {roleInsufficientWarning}
+            </div>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             <button type="button" className="btn btn-primary" disabled={loading} onClick={handleAnalyze}>
               {loading ? "Analyzing..." : "Analyze Impact"}
@@ -325,8 +506,20 @@ export default function ChangesPage({ onOpenTopic }) {
             <button type="button" className="btn" disabled={loading} onClick={handlePreviewPR}>
               Preview PR
             </button>
-            <button type="button" className="btn btn-success" disabled={loading} onClick={handleApproveApply}>
+            <button type="button" className="btn btn-success" disabled={loading} onClick={handleRbacApprove}>
               Approve
+            </button>
+            <button type="button" className="btn btn-danger" disabled={loading} onClick={handleRbacReject}>
+              Reject
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={loading || approvalInfo?.status !== "approved"}
+              onClick={handleApproveApply}
+              title={approvalInfo?.status !== "approved" ? "Requires approved workflow status first" : "Apply approved change"}
+            >
+              Apply Change
             </button>
             <button
               type="button"
@@ -365,6 +558,56 @@ export default function ChangesPage({ onOpenTopic }) {
 
       {error && <div className="alert alert-error">{error}</div>}
       {notice && <div className="alert alert-success">{notice}</div>}
+
+      {/* RBAC Approval Chain Panel */}
+      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>
+            Approval Chain — <span className="mono">{currentChangeId}</span>
+          </h3>
+          <WorkflowBadge status={approvalInfo?.status || "draft"} />
+        </div>
+        <div style={{ fontSize: 13 }}>
+          <strong>Chain:</strong>{" "}
+          {approvalInfo?.chain ? (
+            <span>{approvalInfo.chain}</span>
+          ) : (
+            <span className="muted">
+              {proposer ? `${proposer} proposed` : "Draft"} (awaiting review)
+            </span>
+          )}
+        </div>
+        {(approvalInfo?.approvals || []).length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Reviewer</th>
+                  <th>Role</th>
+                  <th>Decision</th>
+                  <th>Reason</th>
+                  <th>Timestamp</th>
+                </tr>
+              </thead>
+              <tbody>
+                {approvalInfo.approvals.map((rec, idx) => (
+                  <tr key={rec.id || idx}>
+                    <td>{rec.approver}</td>
+                    <td>{rec.role}</td>
+                    <td>
+                      <span className={`badge ${rec.decision === "approved" ? "badge-green" : "badge-red"}`}>
+                        {rec.decision}
+                      </span>
+                    </td>
+                    <td>{rec.reason || "—"}</td>
+                    <td className="mono muted">{rec.timestamp}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* PR Preview / Apply Output */}
       {applyResult && (

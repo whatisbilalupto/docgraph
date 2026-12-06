@@ -1,0 +1,4 @@
+users:
+  alice: writer
+  bob: lead
+  carol: admin

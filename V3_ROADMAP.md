@@ -20,3 +20,11 @@ DocGraph V1 established an offline-capable DITA knowledge graph, transitive impa
 
 ### 4. Visual Diff for DITA
 - Side-by-side structural and rendered DITA XML diff viewer in the Dashboard showing element-level changes (`<step>`, `<codeph>`, `<note>`, `<xref>`, `@conref`), metadata deltas (`<prolog>`), and before/after HTML5 preview overlays from DITA-OT builds.
+
+### 5. Conditional Processing (`ditaval`) & Taxonomy Validation
+- Model DITA filtering attributes (`@product`, `@platform`, `@audience`, `@otherprops`) and `subjectScheme` taxonomies directly inside the knowledge graph.
+- Evaluate impact analysis, `INCLUDES` closures, DITA-OT publishing checks, and broken-link detection per deliverable `.ditaval` profile so condition-specific breakages (e.g., links valid in Enterprise Linux but broken in Cloud Starter) are caught before merge.
+
+### 6. Version-Exact GraphRAG Delivery
+- Expose the validated knowledge graph + semantic embeddings as a deterministic retrieval layer (`GraphRAG`) for documentation portals, support search, and in-product AI assistants.
+- Automatically exclude `deprecated`/`archived` nodes, follow `REPLACED_BY` and `redirect-to` metadata, and return verified, citation-grounded DITA elements scoped strictly to the caller's exact `(product, version, audience)`.

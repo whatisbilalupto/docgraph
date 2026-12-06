@@ -23,6 +23,7 @@ from docgraph.agent import (
     save_llm_config,
     test_llm_connection,
 )
+from docgraph.bot import create_bot_router, load_bot_config
 from docgraph.editor import apply_change
 from docgraph.graph.store import GraphStore
 from docgraph.impact import analyze_impact
@@ -959,6 +960,9 @@ def create_app(
                 },
             )
         return JSONResponse(status_code=200, content=result_dict)
+
+    app.state.bot_config = load_bot_config(repo_path=resolved_repo)
+    app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))
 
     return app
 

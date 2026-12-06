@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="topic_install" product="NimbusX" status="published">
+  <title>Installing NimbusX 3.0</title>
+  <shortdesc>Install NimbusX 3.0 on supported Linux servers.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="administrator"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p>Install <keyword keyref="product-name"/> 3.0 by running <cmdname>nimbusx install</cmdname>.</p>
+    <p>Next, see <xref href="topic_quickstart.dita">Quickstart Guide</xref> or legacy notes in <xref href="topic_legacy.dita">Legacy Install</xref>.</p>
+  </body>
+</topic>

@@ -1,0 +1,33 @@
+{
+  "action": "synchronize",
+  "number": 42,
+  "before": "abc123def456",
+  "after": "fedcba654321",
+  "pull_request": {
+    "number": 42,
+    "title": "Update NimbusX install and quickstart docs",
+    "state": "open",
+    "html_url": "https://github.com/acme/nimbusx-docs/pull/42",
+    "user": {
+      "login": "alice-writer"
+    },
+    "head": {
+      "ref": "feat/update-install",
+      "sha": "fedcba654321"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "000111222333"
+    }
+  },
+  "repository": {
+    "full_name": "acme/nimbusx-docs",
+    "name": "nimbusx-docs",
+    "owner": {
+      "login": "acme"
+    }
+  },
+  "sender": {
+    "login": "alice-writer"
+  }
+}

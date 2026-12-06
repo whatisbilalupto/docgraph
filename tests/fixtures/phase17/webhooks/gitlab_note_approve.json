@@ -1,0 +1,21 @@
+{
+  "object_kind": "note",
+  "event_type": "note",
+  "user": {
+    "username": "bob-lead",
+    "name": "Bob Lead"
+  },
+  "project": {
+    "id": 101,
+    "path_with_namespace": "acme/nimbusx-docs"
+  },
+  "merge_request": {
+    "iid": 17,
+    "title": "Update NimbusX install and quickstart docs"
+  },
+  "object_attributes": {
+    "id": 5001,
+    "note": "/docgraph approve",
+    "noteable_type": "MergeRequest"
+  }
+}

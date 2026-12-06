@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime, timezone
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
@@ -15,6 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import httpx
+from lxml import etree
 import yaml
 
 from docgraph.agent import (
@@ -50,6 +52,7 @@ from docgraph.i18n import (
     record_translation_impact,
     sync_xliff_translations,
 )
+from docgraph.indexer.indexer import RepoIndexer, index_repo
 from docgraph.impact import analyze_impact
 from docgraph.intent import IntentValidationError, parse_change_dict, parse_change_yaml
 from docgraph.mcp import find_orphans as mcp_find_orphans
@@ -434,8 +437,8 @@ def create_app(
                 direction=direction,
             )
             if edge_type and edge_type.strip():
-                et = edge_type.strip()
-                result["edges"] = [e for e in result.get("edges", []) if e.get("edge_type") == et]
+                allowed_types = {et.strip() for et in edge_type.split(",") if et.strip()}
+                result["edges"] = [e for e in result.get("edges", []) if e.get("edge_type") in allowed_types]
             return result
 
         store = _get_store()
@@ -466,7 +469,13 @@ def create_app(
             paged_nodes = all_nodes[offset : offset + limit]
             node_keys = {n["node_key"] for n in paged_nodes if "node_key" in n}
 
-            all_edges = store.get_edges(edge_type=edge_type.strip() if edge_type and edge_type.strip() else None)
+            allowed_types = {et.strip() for et in edge_type.split(",") if et.strip()} if edge_type else set()
+            if len(allowed_types) == 1:
+                all_edges = store.get_edges(edge_type=next(iter(allowed_types)))
+            else:
+                all_edges = store.get_edges(edge_type=None)
+                if allowed_types:
+                    all_edges = [e for e in all_edges if e.get("edge_type") in allowed_types]
             edges = [
                 e
                 for e in all_edges
@@ -1931,6 +1940,234 @@ def create_app(
                 details=result_dict,
             )
         return JSONResponse(status_code=200, content=result_dict)
+
+    def _resolve_safe_repo_file(file_path: str) -> Path:
+        raw = str(file_path or "").strip()
+        if not raw:
+            raise HTTPException(status_code=400, detail="'file_path' is required.")
+        root_resolved = resolved_repo.resolve()
+        candidate = (root_resolved / raw).resolve()
+        if not candidate.is_relative_to(root_resolved):
+            raise HTTPException(status_code=403, detail="Path escapes repository root.")
+        return candidate
+
+    @app.get("/api/topic/content")
+    def get_topic_content(file_path: str = Query(...)) -> dict[str, Any]:
+        target = _resolve_safe_repo_file(file_path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"Topic file not found: '{file_path}'")
+        rel = target.relative_to(resolved_repo.resolve()).as_posix()
+        content = target.read_text(encoding="utf-8", errors="replace")
+        return {
+            "file_path": rel,
+            "content": content,
+            "size_bytes": len(content.encode("utf-8")),
+        }
+
+    @app.put("/api/topic")
+    async def put_topic_content(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        if payload.get("approval") is not True:
+            return JSONResponse(status_code=403, content={"detail": "Human approval required (approval=true)"})
+
+        file_path = str(payload.get("file_path") or "").strip()
+        content = payload.get("content")
+        if not isinstance(content, str):
+            raise HTTPException(status_code=400, detail="'content' string is required.")
+
+        target = _resolve_safe_repo_file(file_path)
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"Topic file not found: '{file_path}'")
+
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False)
+        try:
+            etree.fromstring(content.encode("utf-8"), parser=parser)
+        except etree.XMLSyntaxError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid DITA XML: {exc}") from exc
+
+        rel = target.relative_to(resolved_repo.resolve()).as_posix()
+        before_xml = target.read_text(encoding="utf-8", errors="replace")
+        target.write_text(content, encoding="utf-8")
+
+        indexer = RepoIndexer(resolved_repo, resolved_db)
+        indexer.update_files([rel])
+
+        actor = str(payload.get("actor") or "human")
+        change_id = str(payload.get("change_id") or f"EDIT-{rel}")
+        _run_translation_impact_hook(change_id=change_id, modified_files=[rel], before_snapshots={rel: before_xml})
+        _record_activity(
+            resolved_db,
+            action="edit_topic",
+            change_id=change_id,
+            actor=actor,
+            approved=True,
+            ai_suggestion=f"Updated DITA source for {rel}",
+            details={"file_path": rel},
+        )
+        return JSONResponse(status_code=200, content={"saved": True, "file_path": rel})
+
+    _pkg_root = Path(__file__).resolve().parent.parent.parent
+
+    @app.get("/api/onboarding/status")
+    def get_onboarding_status() -> dict[str, Any]:
+        store = _get_store()
+        try:
+            topics = store.get_topics()
+            maps = store.get_maps()
+            edges = store.get_edges()
+            keys = store.get_keys()
+        finally:
+            store.close()
+        return {
+            "repo_path": str(resolved_repo),
+            "db_path": str(resolved_db),
+            "indexed": len(topics) > 0 or len(maps) > 0,
+            "stats": {
+                "topics": len(topics),
+                "maps": len(maps),
+                "edges": len(edges),
+                "keys": len(keys),
+            },
+            "features": {
+                "pr_bot": (resolved_repo / "config" / "bot.yaml").is_file() or (_pkg_root / "config" / "bot.yaml.example").is_file(),
+                "dita_ot": (resolved_repo / "config" / "dita_ot.yaml").is_file() or (_pkg_root / "config" / "dita_ot.yaml").is_file(),
+                "federation": (resolved_repo / "config" / "repos.yaml").is_file() or (_pkg_root / "config" / "repos.yaml").is_file(),
+                "embeddings": (resolved_repo / "config" / "embeddings.yaml").is_file() or (_pkg_root / "config" / "embeddings.yaml").is_file(),
+            },
+        }
+
+    @app.post("/api/repo/index")
+    async def post_repo_index(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        target_dir = resolved_repo
+        docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
+        if docs_sub and docs_sub not in {".", "docs"}:
+            candidate = (resolved_repo / docs_sub).resolve()
+            if candidate.is_relative_to(resolved_repo.resolve()) and candidate.is_dir():
+                target_dir = candidate
+        summary = index_repo(target_dir, db_path=resolved_db)
+        summary_dict = asdict(summary)
+        _record_activity(
+            resolved_db,
+            action="index_repo",
+            change_id="INDEX",
+            actor=str(payload.get("actor") or "human"),
+            approved=True,
+            ai_suggestion=f"Indexed {summary.topics_count} topics and {summary.maps_count} maps",
+            details=summary_dict,
+        )
+        return {"indexed": True, "repo_path": str(target_dir), **summary_dict}
+
+    def _config_target(filename: str, *, for_write: bool = False) -> Path:
+        repo_cfg = resolved_repo / "config" / filename
+        root_cfg = _pkg_root / "config" / filename
+        if for_write:
+            if resolved_repo.resolve() != _pkg_root.resolve():
+                return repo_cfg
+            return root_cfg
+        return repo_cfg if repo_cfg.is_file() else root_cfg
+
+    @app.get("/api/settings/rbac")
+    def get_rbac_settings() -> dict[str, Any]:
+        cfg_path = _config_target("rbac.yaml")
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+        if not isinstance(raw, dict):
+            raw = {}
+        users = raw.get("users") if isinstance(raw.get("users"), dict) else load_rbac_config(repo_path=resolved_repo)
+        return {
+            "users": users,
+            "block_self_approval": bool(raw.get("block_self_approval", True)),
+            "config_path": str(cfg_path),
+        }
+
+    @app.post("/api/settings/rbac")
+    async def post_rbac_settings(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        users = payload.get("users") if isinstance(payload.get("users"), dict) else load_rbac_config(repo_path=resolved_repo)
+        cleaned_users = {str(k).strip(): str(v).strip().lower() for k, v in users.items() if str(k).strip()}
+        data = {"users": cleaned_users, "block_self_approval": bool(payload.get("block_self_approval", True))}
+        target = _config_target("rbac.yaml", for_write=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return {"saved": True, "settings": data, "config_path": str(target)}
+
+    @app.get("/api/settings/bot")
+    def get_bot_settings() -> dict[str, Any]:
+        cfg = load_bot_config(repo_path=resolved_repo)
+        return {
+            "github_app_id": cfg.github_app_id,
+            "webhook_secret_env": cfg.webhook_secret_env,
+            "gitlab_token_env": cfg.gitlab_token_env,
+            "github_token_env": cfg.github_token_env,
+            "dashboard_base_url": cfg.dashboard_base_url,
+            "max_pr_files": cfg.max_pr_files,
+            "timeout_seconds": cfg.timeout_seconds,
+        }
+
+    @app.post("/api/settings/bot")
+    async def post_bot_settings(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        cfg = load_bot_config(repo_path=resolved_repo)
+        data = {
+            "github_app_id": int(payload.get("github_app_id", cfg.github_app_id)),
+            "webhook_secret_env": str(payload.get("webhook_secret_env") or cfg.webhook_secret_env),
+            "gitlab_token_env": str(payload.get("gitlab_token_env") or cfg.gitlab_token_env),
+            "github_token_env": str(payload.get("github_token_env") or cfg.github_token_env),
+            "dashboard_base_url": str(payload.get("dashboard_base_url") or cfg.dashboard_base_url),
+            "max_pr_files": int(payload.get("max_pr_files", cfg.max_pr_files)),
+            "timeout_seconds": float(payload.get("timeout_seconds", cfg.timeout_seconds)),
+        }
+        target = _config_target("bot.yaml", for_write=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        app.state.bot_config = load_bot_config(repo_path=resolved_repo)
+        return {"saved": True, "settings": data, "config_path": str(target)}
+
+    @app.get("/api/settings/dita-ot")
+    def get_dita_ot_settings() -> dict[str, Any]:
+        cfg_file = _config_target("dita_ot.yaml")
+        cfg = load_dita_ot_config(cfg_file if cfg_file.is_file() else None)
+        return {
+            "dita_ot_path_env": cfg.dita_ot_path_env,
+            "dita_ot_path": cfg.dita_ot_path,
+            "default_format": cfg.default_format,
+            "timeout_seconds": cfg.timeout_seconds,
+            "max_parallel_builds": cfg.max_parallel_builds,
+        }
+
+    @app.post("/api/settings/dita-ot")
+    async def post_dita_ot_settings(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        cfg = load_dita_ot_config()
+        data = {
+            "dita_ot_path_env": str(payload.get("dita_ot_path_env") or cfg.dita_ot_path_env),
+            "dita_ot_path": str(payload.get("dita_ot_path") or cfg.dita_ot_path or ""),
+            "default_format": str(payload.get("default_format") or cfg.default_format),
+            "formats": cfg.formats,
+            "optional_formats": cfg.optional_formats,
+            "timeout_seconds": float(payload.get("timeout_seconds", cfg.timeout_seconds)),
+            "max_parallel_builds": int(payload.get("max_parallel_builds", cfg.max_parallel_builds)),
+        }
+        target = _config_target("dita_ot.yaml", for_write=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return {"saved": True, "settings": data, "config_path": str(target)}
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

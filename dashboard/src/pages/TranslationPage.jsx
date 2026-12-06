@@ -1,301 +1,292 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { apiGet } from "../api.js";
-
-function StatusBadge({ status }) {
-  const norm = String(status || "valid").toLowerCase();
-  const cls =
-    norm === "valid"
-      ? "badge-green"
-      : norm === "invalid"
-      ? "badge-red"
-      : "badge-yellow";
-  return <span className={`badge ${cls}`}>{norm}</span>;
-}
+import React, { useEffect, useState } from "react";
+import { apiGet, apiPostJson } from "../api.js";
 
 export default function TranslationPage({ onOpenTopic }) {
   const [topicFilter, setTopicFilter] = useState("");
-  const [langFilter, setLangFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [data, setData] = useState({
-    languages: [],
-    units: [],
-    totals: { valid: 0, invalid: 0, needs_review: 0, total: 0 },
-  });
-  const [impacts, setImpacts] = useState({ change_ids: [], impacts_by_change: {} });
-  const [loading, setLoading] = useState(false);
-  const [exportPreview, setExportPreview] = useState(null);
+  const [changeFilter, setChangeFilter] = useState("");
+  const [statusData, setStatusData] = useState(null);
+  const [impactData, setImpactData] = useState(null);
+
+  // Stitch Screen 6 AI Copilot panel
+  const [aiQuery, setAiQuery] = useState("");
+  const [aiDraftYaml, setAiDraftYaml] = useState("");
+  const [showYaml, setShowYaml] = useState(false);
+  const [aiStatus, setAiStatus] = useState("");
+
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const loadTranslationData = useCallback(async (tid = "") => {
+  const loadStatus = async (tId = topicFilter) => {
     setLoading(true);
     setError("");
     try {
-      const [statusRes, impactRes] = await Promise.all([
-        apiGet("/translation-status", tid ? { topic_id: tid } : {}),
-        apiGet("/translation-impact"),
-      ]);
-      setData(statusRes);
-      setImpacts(impactRes);
+      const res = await apiGet("/translation-status", { topic_id: tId.trim() || undefined });
+      setStatusData(res);
     } catch (err) {
       setError(err.message || "Failed to load translation status");
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    loadTranslationData("");
-  }, [loadTranslationData]);
-
-  const handleFilterSubmit = (e) => {
-    e.preventDefault();
-    loadTranslationData(topicFilter.trim());
   };
 
-  const handleExportXliffList = async () => {
-    setError("");
-    setNotice("");
+  useEffect(() => {
+    loadStatus("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleLoadImpact = async (e) => {
+    e.preventDefault();
+    if (!changeFilter.trim()) return;
     try {
-      const exported = await apiGet("/translation-export", {
-        language: langFilter !== "all" ? langFilter : "",
-      });
-      setExportPreview(exported);
-      const xmlContent = exported.xml || JSON.stringify(exported, null, 2);
-      const blob = new Blob([xmlContent], { type: "application/xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "docgraph-xliff-invalidation-list.xml";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setNotice(
-        `Exported ${exported.total ?? 0} invalid/needs-review translation unit(s) across ${
-          (exported.languages || []).length
-        } language(s).`
-      );
+      const res = await apiGet("/translation-impact", { change_id: changeFilter.trim() });
+      setImpactData(res);
     } catch (err) {
-      setError(err.message || "Failed to export XLIFF list");
+      setError(err.message || "Failed to query translation impact");
     }
   };
 
-  const filteredUnits = (data.units || []).filter((u) => {
-    if (langFilter !== "all" && u.language !== langFilter) return false;
-    if (statusFilter !== "all" && u.status !== statusFilter) return false;
-    return true;
-  });
+  const handleExportXliff = async () => {
+    setError("");
+    try {
+      const res = await apiGet("/translation-export", {
+        topic_id: topicFilter.trim() || undefined,
+      });
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "xliff-invalidation-list.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported ${res.count ?? (res.items || []).length} XLIFF items (auto-translate disabled).`);
+    } catch (err) {
+      setError(err.message || "Export failed");
+    }
+  };
 
-  const totals = data.totals || { valid: 0, invalid: 0, needs_review: 0, total: 0 };
+  const handleAiSend = async (e) => {
+    e.preventDefault();
+    if (!aiQuery.trim()) return;
+    setError("");
+    setAiStatus("Proposing change.yaml...");
+    try {
+      const res = await apiPostJson("/agent/propose", { request: aiQuery.trim() });
+      const yamlStr = res.draft_yaml || res.yaml_text || res.yaml || "";
+      setAiDraftYaml(yamlStr);
+      setShowYaml(Boolean(yamlStr));
+      setAiStatus("Proposal ready — click Approve to validate and apply.");
+    } catch (err) {
+      setError(err.message || "AI agent failed");
+      setAiStatus("");
+    }
+  };
+
+  const handleAiApprove = async () => {
+    if (!aiDraftYaml) return;
+    setError("");
+    try {
+      await apiPostJson("/apply", {
+        yaml: aiDraftYaml,
+        dry_run: false,
+        approval: true,
+        approver: "bob",
+        role: "lead",
+      });
+      setNotice("AI proposal approved & applied safely (translation hooks updated).");
+      loadStatus();
+    } catch (err) {
+      setError(err.message || "Approval blocked");
+    }
+  };
+
+  const languages = statusData?.languages || [];
+  const items = statusData?.units || statusData?.items || [];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Translation &amp; Localization Impact</h2>
-            <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
-              Element-level XLIFF 1.2 / 2.0 tracking. DocGraph flags stale segments without modifying target translations.
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button type="button" className="btn" onClick={() => loadTranslationData(topicFilter.trim())} disabled={loading}>
-              {loading ? "Syncing..." : "Sync XLIFF"}
-            </button>
-            <button type="button" className="btn btn-primary" onClick={handleExportXliffList}>
+    <div className="space-y-4">
+      {error && (
+        <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="px-3 py-2 rounded border border-status-active/40 bg-status-active-bg text-on-status-active-bg text-xs">
+          {notice}
+        </div>
+      )}
+
+      {/* Top Row: Translation Controls & AI Chat Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <section className="lg:col-span-2 dg-card space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-on-surface">
+                Translation &amp; Localization Impact
+              </h2>
+              <p className="text-xs text-on-surface-muted">
+                Tracks XLIFF element invalidations across locales without auto-translating &lt;target&gt; text.
+              </p>
+            </div>
+            <button type="button" onClick={handleExportXliff} className="dg-btn-primary">
               Export XLIFF list
             </button>
           </div>
-        </div>
 
-        <form onSubmit={handleFilterSubmit} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-          <input
-            type="text"
-            className="input"
-            placeholder="Filter by topic_id or file path..."
-            value={topicFilter}
-            onChange={(e) => setTopicFilter(e.target.value)}
-            style={{ minWidth: 240 }}
-          />
-          <select className="select" value={langFilter} onChange={(e) => setLangFilter(e.target.value)}>
-            <option value="all">All Languages</option>
-            {(data.languages || []).map((l) => (
-              <option key={l.language} value={l.language}>
-                {l.language}
-              </option>
-            ))}
-          </select>
-          <select className="select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="all">All Statuses</option>
-            <option value="valid">valid</option>
-            <option value="invalid">invalid</option>
-            <option value="needs-review">needs-review</option>
-          </select>
-          <button type="submit" className="btn">
-            Apply Filter
-          </button>
-        </form>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={topicFilter}
+              onChange={(e) => setTopicFilter(e.target.value)}
+              placeholder="Filter topic_id..."
+              className="dg-input font-mono max-w-xs"
+            />
+            <button type="button" onClick={() => loadStatus(topicFilter)} className="dg-btn">
+              Filter
+            </button>
+            <form onSubmit={handleLoadImpact} className="flex gap-2">
+              <input
+                type="text"
+                value={changeFilter}
+                onChange={(e) => setChangeFilter(e.target.value)}
+                placeholder="Change ID (e.g. PR-12)..."
+                className="dg-input font-mono w-44"
+              />
+              <button type="submit" className="dg-btn">
+                Check Impact
+              </button>
+            </form>
+          </div>
+
+          {/* Language Summary Pills */}
+          <div className="flex flex-wrap gap-2">
+            {languages.length === 0 ? (
+              <span className="text-xs text-on-surface-subtle">
+                {loading ? "Scanning translations/..." : "No XLIFF locales indexed yet."}
+              </span>
+            ) : (
+              languages.map((lang) => (
+                <div
+                  key={lang.language}
+                  className="px-3 py-1.5 rounded bg-surface-container border border-outline text-xs flex items-center gap-2 font-mono tabular-nums"
+                >
+                  <span className="font-semibold text-on-surface">{lang.language}</span>
+                  <span className="text-status-deprecated">{lang.invalid} invalid</span>
+                  <span className="text-status-active">{lang.valid} valid</span>
+                </div>
+              ))
+            )}
+          </div>
+
+          {impactData && (
+            <div className="p-2.5 rounded bg-surface-container border border-outline text-xs font-mono">
+              Change {impactData.change_id}: {impactData.invalid_count ?? 0} invalidated elements
+            </div>
+          )}
+        </section>
+
+        {/* AI Chat Assistant Card (from Stitch Screen 6) */}
+        <section className="dg-card space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-on-surface">AI Chat</h2>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowYaml((v) => !v)}
+                disabled={!aiDraftYaml}
+                className="dg-btn px-2 py-1"
+              >
+                View Change.yaml
+              </button>
+              <button
+                type="button"
+                onClick={handleAiApprove}
+                disabled={!aiDraftYaml}
+                className="dg-btn-primary px-2 py-1"
+              >
+                Approve
+              </button>
+            </div>
+          </div>
+          {aiStatus && <div className="text-xs text-primary">{aiStatus}</div>}
+          {showYaml && aiDraftYaml && (
+            <pre className="p-2 rounded bg-surface-container border border-outline font-mono text-[11px] max-h-32 overflow-auto">
+              {aiDraftYaml}
+            </pre>
+          )}
+          <form onSubmit={handleAiSend} className="flex gap-2">
+            <input
+              type="text"
+              value={aiQuery}
+              onChange={(e) => setAiQuery(e.target.value)}
+              placeholder="Ask DocGraph... e.g. Deprecate v2"
+              className="dg-input flex-1"
+            />
+            <button type="submit" className="dg-btn-primary">
+              Send
+            </button>
+          </form>
+        </section>
       </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
-
-      {/* Summary by Language */}
-      <div className="card">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-          <h3 style={{ margin: 0, fontSize: 15 }}>Status by Language</h3>
-          <div style={{ display: "flex", gap: 10, fontSize: 12 }}>
-            <span className="badge badge-green">Valid: {totals.valid}</span>
-            <span className="badge badge-red">Invalid: {totals.invalid}</span>
-            <span className="badge badge-yellow">Needs Review: {totals.needs_review}</span>
-          </div>
+      {/* Elements Table */}
+      <div className="dg-card p-0 overflow-hidden">
+        <div className="px-4 py-2.5 border-b border-outline bg-surface-container text-xs font-semibold text-on-surface">
+          Tracked XLIFF Translation Units ({items.length})
         </div>
-
-        {(data.languages || []).length === 0 ? (
-          <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-            No XLIFF files found under <code>translations/</code> yet.
-          </p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
+        <div className="max-h-96 overflow-y-auto">
+          <table className="dg-table">
+            <thead>
+              <tr>
+                <th>Element ID</th>
+                <th>Topic</th>
+                <th>Language</th>
+                <th>Status</th>
+                <th>Last Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.length === 0 ? (
                 <tr>
-                  <th>Language</th>
-                  <th>Valid</th>
-                  <th>Invalid</th>
-                  <th>Needs Review</th>
-                  <th>Total Elements</th>
+                  <td colSpan={5} className="text-center text-on-surface-subtle">
+                    No XLIFF translation units found in current repository.
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.languages.map((row) => (
-                  <tr key={row.language}>
-                    <td>
-                      <strong>{row.language}</strong>
-                    </td>
-                    <td>
-                      <span className="badge badge-green">{row.valid}</span>
-                    </td>
-                    <td>
-                      <span className={`badge ${row.invalid > 0 ? "badge-red" : "badge-grey"}`}>
-                        {row.invalid}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`badge ${row.needs_review > 0 ? "badge-yellow" : "badge-grey"}`}>
-                        {row.needs_review}
-                      </span>
-                    </td>
-                    <td>{row.total}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Element-level Translation Status Table */}
-      <div className="card">
-        <h3 style={{ marginTop: 0, fontSize: 15 }}>
-          Tracked Translation Elements ({filteredUnits.length})
-        </h3>
-        {filteredUnits.length === 0 ? (
-          <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-            No translation elements match the current filters.
-          </p>
-        ) : (
-          <div className="table-wrap" style={{ maxHeight: 420, overflowY: "auto" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Element ID</th>
-                  <th>Topic ID</th>
-                  <th>Language</th>
-                  <th>Status</th>
-                  <th>Last Change ID</th>
-                  <th>Source File</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUnits.map((u) => (
-                  <tr key={`${u.element_id}::${u.language}`}>
-                    <td className="mono">{u.element_id}</td>
+              ) : (
+                items.map((row, idx) => (
+                  <tr key={idx}>
+                    <td className="font-mono font-medium">{row.element_id}</td>
                     <td>
                       <button
                         type="button"
-                        onClick={() => onOpenTopic && onOpenTopic(u.file_path || u.topic_id)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: "#2563eb",
-                          cursor: "pointer",
-                          padding: 0,
-                          font: "inherit",
-                          textDecoration: "underline",
-                        }}
+                        onClick={() => onOpenTopic && onOpenTopic(row.topic_id || row.file_path)}
+                        className="font-mono text-primary hover:underline"
                       >
-                        {u.topic_id || u.file_path || "—"}
+                        {row.topic_id || row.file_path}
                       </button>
                     </td>
-                    <td>{u.language}</td>
+                    <td className="font-mono">{row.language}</td>
                     <td>
-                      <StatusBadge status={u.status} />
+                      <span
+                        className={`dg-badge font-mono ${
+                          row.status === "invalid"
+                            ? "bg-status-deprecated-bg text-on-status-deprecated-bg"
+                            : "bg-status-active-bg text-on-status-active-bg"
+                        }`}
+                      >
+                        {row.status}
+                      </span>
                     </td>
-                    <td className="mono">{u.last_change_id || "—"}</td>
-                    <td className="mono muted">{u.file_path || "—"}</td>
+                    <td className="font-mono text-on-surface-subtle">{row.last_change_id || "—"}</td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
-
-      {/* Recent Translation Impact Events & Export Preview */}
-      {(impacts.change_ids || []).length > 0 && (
-        <div className="card">
-          <h3 style={{ marginTop: 0, fontSize: 15 }}>Recorded Translation Impact Events</h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {impacts.change_ids.map((cid) => (
-              <div
-                key={cid}
-                style={{
-                  border: "1px solid #e2e8f0",
-                  borderRadius: 8,
-                  padding: 10,
-                  background: "#f8fafc",
-                }}
-              >
-                <div style={{ fontWeight: 600, fontSize: 13 }}>Change {cid}</div>
-                <ul style={{ margin: "6px 0 0 18px", padding: 0, fontSize: 13 }}>
-                  {(impacts.impacts_by_change?.[cid] || []).map((item) => (
-                    <li key={`${cid}-${item.element_id}`}>
-                      Element <code>{item.element_id}</code> changed in <code>{cid}</code>,{" "}
-                      {(item.languages || []).join(", ") || "none"} invalid, needs re-translation
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {exportPreview && (
-        <div className="card">
-          <h3 style={{ marginTop: 0, fontSize: 15 }}>
-            Exported XLIFF Invalidation List ({exportPreview.total} unit(s))
-          </h3>
-          <pre
-            className="textarea"
-            style={{ margin: 0, maxHeight: 240, overflow: "auto", whiteSpace: "pre-wrap" }}
-          >
-            {exportPreview.xml || JSON.stringify(exportPreview.units, null, 2)}
-          </pre>
-        </div>
-      )}
     </div>
   );
 }

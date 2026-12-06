@@ -4,48 +4,42 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
-  ReactFlowProvider,
   useReactFlow,
 } from "@xyflow/react";
 import { apiGet } from "../api.js";
+import TopicContentModal from "../components/TopicContentModal.jsx";
 
-const EDGE_TYPES = ["", "TOPICREF", "INCLUDES", "XREF", "XREFS", "CONREF", "CONREFS", "KEYREFS", "REPLACED_BY"];
+const ALL_EDGE_TYPES = ["INCLUDES", "XREFS", "CONREFS", "KEYREFS", "REPLACED_BY"];
 
 const REPO_BORDER_PALETTE = [
-  "#2563eb",
-  "#9333ea",
-  "#ea580c",
-  "#0d9488",
-  "#db2777",
-  "#4f46e5",
+  "#2563EB",
+  "#9333EA",
+  "#0891B2",
+  "#EA580C",
+  "#16A34A",
 ];
 
-function getRepoBorderColor(repoName, repoIndexMap = {}) {
-  if (!repoName) return null;
-  if (repoName in repoIndexMap) {
-    return REPO_BORDER_PALETTE[repoIndexMap[repoName] % REPO_BORDER_PALETTE.length];
-  }
+function getRepoBorderColor(repo, reposList = []) {
+  if (!repo || repo === "default") return null;
+  const idx = reposList.findIndex((r) => r.name === repo || r === repo);
+  if (idx >= 0) return REPO_BORDER_PALETTE[idx % REPO_BORDER_PALETTE.length];
   let hash = 0;
-  for (let i = 0; i < repoName.length; i += 1) {
-    hash = (hash * 31 + repoName.charCodeAt(i)) >>> 0;
-  }
-  return REPO_BORDER_PALETTE[hash % REPO_BORDER_PALETTE.length];
+  for (let i = 0; i < repo.length; i += 1) hash = (hash * 31 + repo.charCodeAt(i)) | 0;
+  return REPO_BORDER_PALETTE[Math.abs(hash) % REPO_BORDER_PALETTE.length];
 }
 
-function getStatusColor(status, nodeType) {
+function getStatusAccent(status, nodeType) {
   const s = String(status || "").toLowerCase();
-  if (s === "active" || s === "published") return "#22c55e";
-  if (s === "deprecated") return "#ef4444";
-  if (s === "needs-review" || s === "review") return "#eab308";
-  if (s === "archived") return "#94a3b8";
-  return nodeType === "map" ? "#64748b" : "#22c55e";
+  if (s === "active" || s === "published") return { border: "#16A34A", bg: "#DCFCE7", text: "#166534" };
+  if (s === "deprecated") return { border: "#DC2626", bg: "#FEE2E2", text: "#991B1B" };
+  if (s === "needs-review" || s === "review") return { border: "#D97706", bg: "#FEF3C7", text: "#92400E" };
+  if (s === "archived") return { border: "#64748B", bg: "#F1F5F9", text: "#475569" };
+  return nodeType === "map"
+    ? { border: "#4F46E5", bg: "#EEF2FF", text: "#3730A3" }
+    : { border: "#16A34A", bg: "#DCFCE7", text: "#166534" };
 }
 
-function getStatusTextColor(bg) {
-  return bg === "#eab308" ? "#0f172a" : "#ffffff";
-}
-
-function layoutNodes(rawNodes, startKeys = [], federatedMode = false, repoIndexMap = {}) {
+function layoutNodes(rawNodes, startKeys = [], federatedMode = false, repoList = []) {
   const startSet = new Set(startKeys || []);
   const total = rawNodes.length;
   const cols = Math.max(4, Math.ceil(Math.sqrt(total)));
@@ -55,47 +49,63 @@ function layoutNodes(rawNodes, startKeys = [], federatedMode = false, repoIndexM
   return rawNodes.map((node, idx) => {
     const key = node.federated_key || node.node_key || node.key || String(idx);
     const status = node.status || (node.node_type === "map" ? "published" : "active");
-    const color = getStatusColor(status, node.node_type);
-    const isSeed = startSet.has(key);
-    const repoColor = federatedMode && node.repo ? getRepoBorderColor(node.repo, repoIndexMap) : null;
-    const borderStyle = isSeed
-      ? `3px solid ${repoColor || "#0f172a"}`
-      : repoColor
-      ? `3px solid ${repoColor}`
-      : "1px solid rgba(15,23,42,0.25)";
+    const accent = getStatusAccent(status, node.node_type);
+    const isSeed = startSet.has(key) || startSet.has(node.node_key);
+    const repoColor = federatedMode ? getRepoBorderColor(node.repo, repoList) : null;
 
     let x = (idx % cols) * xGap;
     let y = Math.floor(idx / cols) * yGap;
     if (isSeed && total > 1) {
-      x = Math.floor((cols * xGap) / 2) - 100;
+      x = Math.floor((cols * xGap) / 2) - 105;
       y = 0;
     } else if (startSet.size > 0 && total > 1) {
-      const nonSeedIdx = idx;
-      const angle = (2 * Math.PI * nonSeedIdx) / Math.max(1, total);
+      const angle = (2 * Math.PI * idx) / Math.max(1, total);
       const radius = Math.max(220, Math.min(540, total * 18));
       x = Math.round(420 + radius * Math.cos(angle));
       y = Math.round(300 + radius * Math.sin(angle));
     }
 
     const label = node.title || node.id || node.file_path || key;
-    const prefix = federatedMode && node.repo ? `[${node.repo}] ` : "";
     return {
       id: key,
       position: { x, y },
       data: {
-        label: `${prefix}${node.node_type === "map" ? "[MAP] " : ""}${label}`,
+        label: (
+          <div className="text-left">
+            <div className="flex items-center justify-between gap-1 mb-0.5">
+              <span
+                className="px-1.5 py-0.2 rounded-sm font-mono text-[9px] uppercase font-semibold"
+                style={{ backgroundColor: accent.bg, color: accent.text }}
+              >
+                {node.node_type === "map" ? "MAP" : status}
+              </span>
+              {federatedMode && node.repo && (
+                <span className="font-mono text-[9px] text-on-surface-subtle truncate max-w-[85px]">
+                  {node.repo}
+                </span>
+              )}
+            </div>
+            <div className="text-xs font-semibold text-on-surface truncate">{label}</div>
+            <div className="text-[10px] font-mono text-on-surface-subtle truncate">
+              {node.file_path}
+            </div>
+          </div>
+        ),
         raw: node,
       },
       style: {
-        background: color,
-        color: getStatusTextColor(color),
-        border: borderStyle,
-        borderRadius: 8,
+        background: "#FFFFFF",
+        color: "#0F172A",
+        border: isSeed
+          ? "2px solid #4F46E5"
+          : repoColor
+          ? `2px solid ${repoColor}`
+          : "1px solid #E2E8F0",
+        borderLeft: `4px solid ${accent.border}`,
+        borderRadius: 6,
         padding: "8px 10px",
-        fontSize: 12,
-        fontWeight: 600,
         width: 210,
-        boxShadow: isSeed ? "0 4px 12px rgba(15,23,42,0.25)" : "0 1px 3px rgba(15,23,42,0.12)",
+        boxShadow: isSeed ? "0 0 0 2px rgba(79, 70, 229, 0.2)" : "0 1px 2px rgba(15, 23, 42, 0.05)",
       },
     };
   });
@@ -109,14 +119,14 @@ function layoutEdges(rawEdges) {
     const isCrossRepo = Boolean(edge.cross_repo);
     const stroke =
       et === "CONREF" || et === "CONREFS"
-        ? "#dc2626"
+        ? "#DC2626"
         : et === "REPLACED_BY"
-        ? "#9333ea"
+        ? "#9333EA"
         : et === "KEYREFS"
-        ? "#0284c7"
+        ? "#2563EB"
         : isCrossRepo
-        ? "#f97316"
-        : "#64748b";
+        ? "#D97706"
+        : "#64748B";
     return {
       id: `e-${edge.id ?? idx}-${src}-${tgt}`,
       source: src,
@@ -125,605 +135,516 @@ function layoutEdges(rawEdges) {
       animated: et === "REPLACED_BY",
       style: {
         stroke,
-        strokeWidth: isCrossRepo ? 2.2 : 1.6,
+        strokeWidth: isCrossRepo ? 2.2 : 1.5,
         strokeDasharray: isCrossRepo ? "6 4" : undefined,
       },
-      labelStyle: { fontSize: 10, fill: "#334155", fontWeight: 600 },
-      data: { raw: edge },
+      labelStyle: { fontSize: 10, fill: "#475569" },
+      data: edge,
     };
   });
 }
 
-function GraphExplorerInner({ initialTopicId = "" }) {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+export default function GraphExplorer({ initialTopicId = "", onNavigate }) {
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
 
-  const [searchInput, setSearchInput] = useState(initialTopicId);
-  const [activeTopicId, setActiveTopicId] = useState(initialTopicId);
+  const [topicId, setTopicId] = useState(initialTopicId);
   const [hops, setHops] = useState(1);
   const [product, setProduct] = useState("");
   const [version, setVersion] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [edgeType, setEdgeType] = useState("");
-  const [limit, setLimit] = useState(200);
+  const [status, setStatus] = useState("");
+  const [selectedEdges, setSelectedEdges] = useState(["INCLUDES", "XREFS", "CONREFS"]);
   const [offset, setOffset] = useState(0);
+  const [federationRepos, setFederationRepos] = useState([]);
+  const [federatedView, setFederatedView] = useState(false);
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [showCrossRepo, setShowCrossRepo] = useState(true);
 
-  const [federatedRepos, setFederatedRepos] = useState([]);
-  const [federatedMode, setFederatedMode] = useState(false);
-  const [repoFilter, setRepoFilter] = useState("");
-
-  const [graphData, setGraphData] = useState({
-    nodes: [],
-    edges: [],
-    total_nodes: 0,
-    start_keys: [],
-    cross_repo_count: 0,
-  });
+  const [graphData, setGraphData] = useState({ nodes: [], edges: [], total_nodes: 0, start_keys: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
   const [selectedNode, setSelectedNode] = useState(null);
-  const [selectedEdge, setSelectedEdge] = useState(null);
+  const [modalState, setModalState] = useState({ filePath: "", mode: "view" });
 
   useEffect(() => {
     apiGet("/federation/repos")
-      .then((res) => {
-        if (Array.isArray(res?.repos)) {
-          setFederatedRepos(res.repos);
-        }
-      })
-      .catch(() => {
-        // Keep V1 single-repo mode gracefully when federation endpoint is unavailable.
-      });
+      .then((res) => setFederationRepos(res.repos || []))
+      .catch(() => setFederationRepos([]));
   }, []);
 
   useEffect(() => {
-    if (initialTopicId) {
-      setSearchInput(initialTopicId);
-      setActiveTopicId(initialTopicId);
-      setOffset(0);
-    }
+    if (initialTopicId) setTopicId(initialTopicId);
   }, [initialTopicId]);
 
-  const fetchGraph = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      if (federatedMode) {
-        const fedParams = {
-          depth: hops,
-        };
-        if (activeTopicId.trim()) {
-          fedParams.topic_id = activeTopicId.trim();
-        }
-        if (repoFilter.trim()) {
-          fedParams.repo = repoFilter.trim();
-        }
-        const res = await apiGet("/federation/graph", fedParams);
-        if (Array.isArray(res?.repos) && res.repos.length > 0) {
-          setFederatedRepos(res.repos);
-        }
-        setGraphData(res);
-        setSelectedNode(null);
-        setSelectedEdge(null);
-        return;
-      }
+  const fetchGraph = useCallback(
+    async (overrides = {}) => {
+      const qTopic = overrides.topicId !== undefined ? overrides.topicId : topicId;
+      const qHops = overrides.hops !== undefined ? overrides.hops : hops;
+      const qProduct = overrides.product !== undefined ? overrides.product : product;
+      const qVersion = overrides.version !== undefined ? overrides.version : version;
+      const qStatus = overrides.status !== undefined ? overrides.status : status;
+      const qEdges = overrides.selectedEdges !== undefined ? overrides.selectedEdges : selectedEdges;
+      const qOffset = overrides.offset !== undefined ? overrides.offset : offset;
+      const qFed = overrides.federatedView !== undefined ? overrides.federatedView : federatedView;
+      const qRepo = overrides.selectedRepo !== undefined ? overrides.selectedRepo : selectedRepo;
+      const qCross = overrides.showCrossRepo !== undefined ? overrides.showCrossRepo : showCrossRepo;
 
-      const cappedLimit = Math.min(200, Math.max(1, Number(limit) || 200));
-      const params = {
-        limit: cappedLimit,
-        offset,
-        hops,
-        product,
-        version,
-        status: statusFilter,
-        edge_type: edgeType,
-      };
-      if (activeTopicId.trim()) {
-        params.topic_id = activeTopicId.trim();
+      setLoading(true);
+      setError("");
+      try {
+        let data;
+        if (qFed || qRepo) {
+          data = await apiGet("/federation/graph", {
+            topic_id: qTopic || undefined,
+            repo: qRepo || undefined,
+            depth: qHops,
+          });
+          if (!qCross) {
+            data.edges = (data.edges || []).filter((e) => !e.cross_repo);
+          }
+          if (qEdges.length > 0 && qEdges.length < ALL_EDGE_TYPES.length) {
+            data.edges = (data.edges || []).filter((e) => qEdges.includes(e.edge_type));
+          }
+        } else {
+          data = await apiGet("/graph", {
+            topic_id: qTopic || undefined,
+            hops: qHops,
+            product: qProduct || undefined,
+            version: qVersion || undefined,
+            status: qStatus || undefined,
+            edge_type: qEdges.length > 0 && qEdges.length < ALL_EDGE_TYPES.length ? qEdges.join(",") : undefined,
+            limit: 200,
+            offset: qOffset,
+          });
+        }
+        setGraphData(data);
+        if (data.nodes?.length > 0) {
+          const seed = (data.start_keys || [])[0];
+          const firstMatch =
+            data.nodes.find((n) => n.node_key === seed || n.federated_key === seed) ||
+            data.nodes[0];
+          setSelectedNode(firstMatch);
+        } else {
+          setSelectedNode(null);
+        }
+        setTimeout(() => fitView({ padding: 0.18, duration: 200 }), 40);
+      } catch (err) {
+        setError(err.message || "Failed to load graph");
+      } finally {
+        setLoading(false);
       }
-      const res = await apiGet("/graph", params);
-      setGraphData(res);
-      setSelectedNode(null);
-      setSelectedEdge(null);
-    } catch (err) {
-      setError(err.message || "Failed to load graph");
-    } finally {
-      setLoading(false);
-    }
-  }, [federatedMode, repoFilter, activeTopicId, hops, product, version, statusFilter, edgeType, limit, offset]);
+    },
+    [
+      topicId,
+      hops,
+      product,
+      version,
+      status,
+      selectedEdges,
+      offset,
+      federatedView,
+      selectedRepo,
+      showCrossRepo,
+      fitView,
+    ]
+  );
 
   useEffect(() => {
-    fetchGraph();
-  }, [fetchGraph]);
-
-  const repoIndexMap = useMemo(() => {
-    const map = {};
-    federatedRepos.forEach((r, idx) => {
-      if (r?.name) map[r.name] = idx;
-    });
-    return map;
-  }, [federatedRepos]);
-
-  const filteredRawNodes = useMemo(() => {
-    let raw = graphData.nodes || [];
-    if (federatedMode) {
-      if (product.trim()) {
-        const p = product.trim().toLowerCase();
-        raw = raw.filter((n) => String(n.product || "").toLowerCase().includes(p));
-      }
-      if (version.trim()) {
-        const v = version.trim().toLowerCase();
-        raw = raw.filter((n) => String(n.version || "").toLowerCase().includes(v));
-      }
-      if (statusFilter) {
-        raw = raw.filter((n) => String(n.status || "active") === statusFilter);
-      }
-    }
-    const q = searchInput.trim().toLowerCase();
-    if (!q || activeTopicId.trim()) return raw;
-    return raw.filter((n) => {
-      const hay = `${n.repo || ""} ${n.id || ""} ${n.title || ""} ${n.file_path || ""} ${n.node_key || ""}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [graphData.nodes, federatedMode, product, version, statusFilter, searchInput, activeTopicId]);
-
-  const filteredNodeIds = useMemo(
-    () => new Set(filteredRawNodes.map((n) => n.federated_key || n.node_key || n.key)),
-    [filteredRawNodes]
-  );
+    fetchGraph({ topicId: initialTopicId || "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTopicId]);
 
   const rfNodes = useMemo(
-    () => layoutNodes(filteredRawNodes, graphData.start_keys || [], federatedMode, repoIndexMap),
-    [filteredRawNodes, graphData.start_keys, federatedMode, repoIndexMap]
+    () =>
+      layoutNodes(
+        graphData.nodes || [],
+        graphData.start_keys || [],
+        federatedView || Boolean(selectedRepo),
+        federationRepos
+      ),
+    [graphData, federatedView, selectedRepo, federationRepos]
   );
 
-  const rfEdges = useMemo(() => {
-    const edges = (graphData.edges || []).filter((e) => {
-      const s = e.source || e.source_key;
-      const t = e.target || e.target_key;
-      if (!filteredNodeIds.has(s) || !filteredNodeIds.has(t)) return false;
-      if (federatedMode && edgeType) {
-        return String(e.edge_type || "") === edgeType;
-      }
-      return true;
+  const rfEdges = useMemo(() => layoutEdges(graphData.edges || []), [graphData]);
+
+  const toggleEdgeType = (et) => {
+    setSelectedEdges((prev) =>
+      prev.includes(et) ? prev.filter((item) => item !== et) : [...prev, et]
+    );
+  };
+
+  const handleReset = () => {
+    setTopicId("");
+    setProduct("");
+    setVersion("");
+    setStatus("");
+    setSelectedEdges(["INCLUDES", "XREFS", "CONREFS"]);
+    setSelectedRepo("");
+    setFederatedView(false);
+    setHops(1);
+    setOffset(0);
+    fetchGraph({
+      topicId: "",
+      product: "",
+      version: "",
+      status: "",
+      selectedEdges: ["INCLUDES", "XREFS", "CONREFS"],
+      selectedRepo: "",
+      federatedView: false,
+      hops: 1,
+      offset: 0,
     });
-    return layoutEdges(edges);
-  }, [graphData.edges, filteredNodeIds, federatedMode, edgeType]);
-
-  const selectedLinks = useMemo(() => {
-    if (!selectedNode) return { incoming: [], outgoing: [] };
-    const nk = selectedNode.federated_key || selectedNode.node_key || selectedNode.key;
-    const allEdges = graphData.edges || [];
-    return {
-      incoming: allEdges.filter((e) => (e.target || e.target_key) === nk),
-      outgoing: allEdges.filter((e) => (e.source || e.source_key) === nk),
-    };
-  }, [selectedNode, graphData.edges]);
-
-  const totalNodes = graphData.total_nodes ?? filteredRawNodes.length;
-  const canPrev = !activeTopicId.trim() && offset > 0;
-  const canNext = !activeTopicId.trim() && offset + limit < totalNodes;
-
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    setOffset(0);
-    setActiveTopicId(searchInput.trim());
   };
 
-  const handleClearSearch = () => {
-    setSearchInput("");
-    setActiveTopicId("");
-    setOffset(0);
-  };
+  const selectedKey = selectedNode?.federated_key || selectedNode?.node_key || selectedNode?.key;
+  const incomingLinks = (graphData.edges || []).filter((e) => e.target === selectedKey);
+  const outgoingLinks = (graphData.edges || []).filter((e) => e.source === selectedKey);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%" }}>
-      {/* Toolbar */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 8,
-          alignItems: "center",
-          padding: "10px 16px",
-          background: "#fff",
-          borderBottom: "1px solid #e2e8f0",
-        }}
-      >
-        <form onSubmit={handleSearchSubmit} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+    <div className="flex h-full min-h-0 overflow-hidden bg-surface">
+      {/* Left Collapsible Filter Rail (280px) */}
+      <aside className="w-[280px] shrink-0 bg-surface border-r border-outline p-4 flex flex-col gap-4 overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+            Filters
+          </h2>
+          <span className="text-[11px] font-mono tabular-nums text-on-surface-subtle">
+            {graphData.nodes?.length || 0}
+            {graphData.total_nodes ? ` / ${graphData.total_nodes}` : ""} nodes
+          </span>
+        </div>
+
+        <label className="block">
+          <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+            Topic Search
+          </span>
           <input
-            className="input"
-            style={{ width: 230 }}
-            placeholder="Search topic_id, title, or path..."
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            type="text"
+            value={topicId}
+            onChange={(e) => setTopicId(e.target.value)}
+            placeholder="topic_id or path..."
+            className="dg-input font-mono"
           />
-          <button type="submit" className="btn btn-primary">
-            Focus Topic
-          </button>
-          {(searchInput || activeTopicId) && (
-            <button type="button" className="btn" onClick={handleClearSearch}>
-              Reset
-            </button>
-          )}
-        </form>
+        </label>
 
-        <input
-          className="input"
-          style={{ width: 110 }}
-          placeholder="Product"
-          value={product}
-          onChange={(e) => {
-            setOffset(0);
-            setProduct(e.target.value);
-          }}
-        />
-        <input
-          className="input"
-          style={{ width: 85 }}
-          placeholder="Version"
-          value={version}
-          onChange={(e) => {
-            setOffset(0);
-            setVersion(e.target.value);
-          }}
-        />
-        <select
-          className="select"
-          value={statusFilter}
-          onChange={(e) => {
-            setOffset(0);
-            setStatusFilter(e.target.value);
-          }}
-        >
-          <option value="">All Statuses</option>
-          <option value="active">active</option>
-          <option value="published">published</option>
-          <option value="deprecated">deprecated</option>
-          <option value="needs-review">needs-review</option>
-          <option value="archived">archived</option>
-        </select>
-        <select
-          className="select"
-          value={edgeType}
-          onChange={(e) => setEdgeType(e.target.value)}
-        >
-          {EDGE_TYPES.map((et) => (
-            <option key={et || "all"} value={et}>
-              {et || "All Edge Types"}
-            </option>
-          ))}
-        </select>
-        <select
-          className="select"
-          value={limit}
-          onChange={(e) => {
-            setOffset(0);
-            setLimit(Math.min(200, Number(e.target.value)));
-          }}
-        >
-          <option value={50}>50 nodes</option>
-          <option value={100}>100 nodes</option>
-          <option value={200}>200 nodes (max)</option>
-        </select>
-
-        {(federatedRepos.length > 0 || federatedMode) && (
-          <>
-            <button
-              type="button"
-              className={`btn ${federatedMode ? "btn-primary" : ""}`}
-              onClick={() => {
-                setOffset(0);
-                setFederatedMode((prev) => !prev);
-              }}
-            >
-              Federated View
-            </button>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Product
+            </span>
             <select
-              className="select"
-              aria-label="Repo Filter"
-              value={repoFilter}
-              onChange={(e) => {
-                setOffset(0);
-                setRepoFilter(e.target.value);
-                if (!federatedMode && e.target.value) {
-                  setFederatedMode(true);
-                }
-              }}
+              value={product}
+              onChange={(e) => setProduct(e.target.value)}
+              className="dg-select w-full"
             >
-              <option value="">All Repos</option>
-              {federatedRepos.map((r) => (
+              <option value="">All</option>
+              <option value="NimbusX">NimbusX</option>
+              <option value="NimbusX Pro">NimbusX Pro</option>
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Version
+            </span>
+            <select
+              value={version}
+              onChange={(e) => setVersion(e.target.value)}
+              className="dg-select w-full"
+            >
+              <option value="">All</option>
+              <option value="3.0">3.0</option>
+              <option value="2.0">2.0</option>
+            </select>
+          </label>
+        </div>
+
+        <label className="block">
+          <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Status</span>
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="dg-select w-full"
+          >
+            <option value="">All</option>
+            <option value="published">Active / Published</option>
+            <option value="deprecated">Deprecated</option>
+            <option value="review">Needs Review</option>
+            <option value="archived">Archived</option>
+          </select>
+        </label>
+
+        <div>
+          <div className="text-[11px] font-medium text-on-surface-muted mb-1.5">
+            Relationship Edges
+          </div>
+          <div className="space-y-1.5">
+            {ALL_EDGE_TYPES.map((et) => (
+              <label key={et} className="flex items-center gap-2 text-xs font-mono text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedEdges.includes(et)}
+                  onChange={() => toggleEdgeType(et)}
+                  className="rounded border-outline text-primary focus:ring-primary"
+                />
+                {et}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* V2 Federation Controls */}
+        <div className="pt-2 border-t border-outline space-y-2">
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Repo (V2 Federation)
+            </span>
+            <select
+              value={selectedRepo}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedRepo(val);
+                if (val) setFederatedView(true);
+              }}
+              className="dg-select w-full font-mono"
+            >
+              <option value="">All (Single / Local)</option>
+              {federationRepos.map((r) => (
                 <option key={r.name} value={r.name}>
                   {r.name}
                 </option>
               ))}
             </select>
-          </>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showCrossRepo}
+              onChange={(e) => setShowCrossRepo(e.target.checked)}
+              className="rounded border-outline text-primary focus:ring-primary"
+            />
+            Show cross-repo edges (dashed)
+          </label>
+        </div>
+
+        {/* Hop Depth */}
+        <div className="pt-2 border-t border-outline">
+          <div className="text-[11px] font-medium text-on-surface-muted mb-1.5">Traversal Hops</div>
+          <div className="flex items-center gap-4 text-xs">
+            {[1, 2].map((h) => (
+              <label key={h} className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="graphHops"
+                  checked={hops === h}
+                  onChange={() => setHops(h)}
+                  className="text-primary focus:ring-primary"
+                />
+                {h}-hop
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => fetchGraph()}
+            disabled={loading}
+            className="dg-btn-primary flex-1"
+          >
+            {loading ? "Loading..." : "Apply Filters"}
+          </button>
+          <button type="button" onClick={handleReset} className="dg-btn">
+            Reset
+          </button>
+        </div>
+      </aside>
+
+      {/* Center Dot-Grid Canvas */}
+      <main className="flex-1 min-w-0 dot-grid-light relative flex flex-col overflow-hidden">
+        {error && (
+          <div className="m-3 px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs z-10">
+            {error}
+          </div>
         )}
 
-        <div style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
-          <button
-            type="button"
-            className={`btn ${hops === 1 ? "btn-primary" : ""}`}
-            onClick={() => setHops(1)}
-          >
-            1-hop
+        {/* Floating Canvas Toolbar */}
+        <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 bg-surface/95 border border-outline rounded-md px-2 py-1 shadow-sm">
+          <button type="button" onClick={() => zoomIn()} className="dg-btn px-2 py-1" title="Zoom in">
+            +
           </button>
-          <button
-            type="button"
-            className={`btn ${hops === 2 ? "btn-primary" : ""}`}
-            onClick={() => setHops(2)}
-          >
-            2-hop
+          <button type="button" onClick={() => zoomOut()} className="dg-btn px-2 py-1" title="Zoom out">
+            -
           </button>
-          <button type="button" className="btn" onClick={() => zoomIn()}>
-            Zoom In
+          <button type="button" onClick={() => fitView({ padding: 0.18 })} className="dg-btn px-2 py-1">
+            Fit
           </button>
-          <button type="button" className="btn" onClick={() => zoomOut()}>
-            Zoom Out
-          </button>
-          <button type="button" className="btn" onClick={() => fitView({ padding: 0.15 })}>
-            Fit View
-          </button>
-        </div>
-      </div>
-
-      {/* Status + Pagination bar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "6px 16px",
-          background: "#f1f5f9",
-          borderBottom: "1px solid #e2e8f0",
-          fontSize: 12,
-        }}
-      >
-        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-          <span>
-            Showing <strong>{rfNodes.length}</strong> of <strong>{totalNodes}</strong> nodes •{" "}
-            <strong>{rfEdges.length}</strong> edges{" "}
-            {federatedMode ? `• ${graphData.cross_repo_count || 0} cross-repo` : ""}{" "}
-            {loading ? "(Loading...)" : ""}
-          </span>
-          <span style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
-            <span><span style={{ color: "#22c55e" }}>●</span> active/published</span>
-            <span><span style={{ color: "#ef4444" }}>●</span> deprecated</span>
-            <span><span style={{ color: "#eab308" }}>●</span> needs-review</span>
-            <span><span style={{ color: "#94a3b8" }}>●</span> archived</span>
-            {federatedMode && (
-              <span>--- dashed = cross-repo edge</span>
-            )}
-          </span>
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "3px 10px", fontSize: 12 }}
-            disabled={!canPrev}
-            onClick={() => setOffset(Math.max(0, offset - limit))}
-          >
-            Prev
-          </button>
-          <span className="muted">
-            Page {Math.floor(offset / limit) + 1} / {Math.max(1, Math.ceil(totalNodes / limit))}
-          </span>
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "3px 10px", fontSize: 12 }}
-            disabled={!canNext}
-            onClick={() => setOffset(offset + limit)}
-          >
-            Next
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="alert alert-error" style={{ margin: 12 }}>
-          {error}
-        </div>
-      )}
-
-      {/* Main Split: Canvas + Inspector */}
-      <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
-        <div style={{ flex: 1, position: "relative", minWidth: 0 }}>
-          <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
-            fitView
-            onNodeClick={(_, node) => {
-              setSelectedEdge(null);
-              setSelectedNode(node.data?.raw || null);
-            }}
-            onEdgeClick={(_, edge) => {
-              setSelectedNode(null);
-              setSelectedEdge(edge.data?.raw || null);
-            }}
-          >
-            <Background />
-            <Controls />
-            <MiniMap pannable zoomable />
-          </ReactFlow>
+          <span className="w-px h-4 bg-outline mx-1" />
+          {[1, 2].map((h) => (
+            <button
+              key={h}
+              type="button"
+              onClick={() => {
+                setHops(h);
+                fetchGraph({ hops: h });
+              }}
+              className={hops === h ? "dg-btn-primary px-2 py-1" : "dg-btn px-2 py-1"}
+            >
+              {h}-hop
+            </button>
+          ))}
         </div>
 
-        {/* Right Inspector Panel */}
-        <aside
-          style={{
-            width: 340,
-            borderLeft: "1px solid #e2e8f0",
-            background: "#fff",
-            padding: 16,
-            overflowY: "auto",
-            flexShrink: 0,
-          }}
-        >
-          <h3 style={{ marginTop: 0, marginBottom: 10, fontSize: 15 }}>Inspector</h3>
-          {!selectedNode && !selectedEdge && (
-            <p className="muted" style={{ fontSize: 13 }}>
-              Click any node or edge in the graph to inspect its metadata, links, and source details.
-            </p>
+        <div className="flex-1 min-h-0">
+          {rfNodes.length === 0 && !loading ? (
+            <div className="h-full flex items-center justify-center p-6">
+              <div className="dg-card max-w-sm text-center">
+                <div className="text-sm font-semibold text-on-surface">No Graph Nodes Found</div>
+                <p className="text-xs text-on-surface-muted mt-1">
+                  Adjust filters or run indexing from Connect Repo to populate nodes.
+                </p>
+                <button type="button" onClick={handleReset} className="dg-btn-primary mt-3">
+                  Reset Filters
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ReactFlow
+              nodes={rfNodes}
+              edges={rfEdges}
+              fitView
+              onNodeClick={(_evt, node) => setSelectedNode(node.data?.raw || null)}
+            >
+              <Background gap={20} color="#CBD5E1" />
+              <Controls />
+              <MiniMap />
+            </ReactFlow>
           )}
+        </div>
+      </main>
 
-          {selectedNode && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13 }}>
-              {selectedNode.repo && (
-                <div
-                  style={{
-                    background: "#eff6ff",
-                    border: "1px solid #bfdbfe",
-                    borderRadius: 6,
-                    padding: "8px 10px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                  }}
-                >
-                  <div className="muted" style={{ fontSize: 11 }}>REPOSITORY</div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <span className="badge badge-blue">{selectedNode.repo}</span>
-                    {(selectedNode.repo_dashboard_url || selectedNode.repo_url) && (
-                      <a
-                        href={selectedNode.repo_dashboard_url || selectedNode.repo_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ fontSize: 12, color: "#1d4ed8", fontWeight: 600 }}
-                      >
-                        Open Repo Dashboard ↗
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>TITLE</div>
-                <strong>{selectedNode.title || "(untitled)"}</strong>
+      {/* Right Topic Inspector Drawer (320px / w-80) */}
+      <aside className="w-80 shrink-0 bg-surface border-l border-outline p-4 flex flex-col gap-4 overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-outline pb-2.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+            Topic Inspector
+          </h2>
+          {selectedNode?.file_path && (
+            <button
+              type="button"
+              onClick={() => setModalState({ filePath: selectedNode.file_path, mode: "edit" })}
+              className="dg-btn px-2 py-1"
+            >
+              <span className="material-symbols-outlined text-[14px]">edit</span>
+              Edit
+            </button>
+          )}
+        </div>
+
+        {selectedNode ? (
+          <>
+            <div className="space-y-1.5">
+              <div className="text-sm font-semibold text-on-surface">
+                {selectedNode.title || selectedNode.id}
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <div>
-                  <div className="muted" style={{ fontSize: 11 }}>PRODUCT</div>
-                  <div>{selectedNode.product || "—"}</div>
-                </div>
-                <div>
-                  <div className="muted" style={{ fontSize: 11 }}>VERSION</div>
-                  <div>{selectedNode.version || "—"}</div>
-                </div>
+              <div className="text-[11px] font-mono text-on-surface-muted break-all">
+                {selectedNode.file_path}
               </div>
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>STATUS</div>
-                <span className="badge badge-grey">{selectedNode.status || "active"}</span>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <span className="dg-badge bg-primary-container text-on-primary-container font-mono">
+                  {selectedNode.product || "NimbusX"} {selectedNode.version || "3.0"}
+                </span>
+                <span className="dg-badge bg-status-active-bg text-on-status-active-bg font-mono">
+                  {selectedNode.status || selectedNode.node_type || "active"}
+                </span>
+                {selectedNode.repo && selectedNode.repo !== "default" && (
+                  <a
+                    href={selectedNode.repo_dashboard_url || selectedNode.repo_url || "#"}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="dg-badge bg-status-info-bg text-on-status-info-bg font-mono hover:underline"
+                  >
+                    repo:{selectedNode.repo}
+                  </a>
+                )}
               </div>
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>FILE PATH</div>
-                <div className="mono">{selectedNode.file_path}</div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>PREVIEW</div>
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: 6,
-                    padding: 8,
-                    fontSize: 12,
-                  }}
-                >
-                  {selectedNode.metadata?.shortdesc ||
-                    selectedNode.shortdesc ||
-                    `Type: ${selectedNode.topic_type || selectedNode.map_type || selectedNode.node_type}`}
-                </div>
-              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setSearchInput(selectedNode.file_path || selectedNode.node_key);
-                  setActiveTopicId(selectedNode.file_path || selectedNode.node_key);
-                }}
+                onClick={() => onNavigate && onNavigate("ChangesPage")}
+                className="dg-btn-primary"
               >
-                Center Neighborhood Here
+                View Impact
               </button>
-              <div>
-                <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
-                  INCOMING LINKS ({selectedLinks.incoming.length})
-                </div>
-                {selectedLinks.incoming.length === 0 ? (
-                  <div className="muted" style={{ fontSize: 12 }}>None in current view</div>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12 }}>
-                    {selectedLinks.incoming.map((e, i) => (
-                      <li key={i} className="mono">
-                        [{e.edge_type}] {e.source}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
-                  OUTGOING LINKS ({selectedLinks.outgoing.length})
-                </div>
-                {selectedLinks.outgoing.length === 0 ? (
-                  <div className="muted" style={{ fontSize: 12 }}>None in current view</div>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12 }}>
-                    {selectedLinks.outgoing.map((e, i) => (
-                      <li key={i} className="mono">
-                        [{e.edge_type}] {e.target}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <button
+                type="button"
+                disabled={!selectedNode.file_path}
+                onClick={() => setModalState({ filePath: selectedNode.file_path, mode: "view" })}
+                className="dg-btn"
+              >
+                View Content
+              </button>
+              <button
+                type="button"
+                onClick={() => fetchGraph({ topicId: selectedNode.id || selectedNode.file_path, hops: 2 })}
+                className="dg-btn col-span-2"
+              >
+                Show Impact (2-hop Neighbors)
+              </button>
             </div>
-          )}
 
-          {selectedEdge && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13 }}>
-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <div>
-                  <div className="muted" style={{ fontSize: 11 }}>EDGE TYPE</div>
-                  <span className="badge badge-blue">{selectedEdge.edge_type}</span>
+            <div className="space-y-3 pt-2 border-t border-outline">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted mb-1">
+                  Incoming ({incomingLinks.length})
                 </div>
-                {selectedEdge.cross_repo && (
-                  <span className="badge badge-yellow">CROSS-REPO</span>
-                )}
-              </div>
-              {selectedEdge.cross_repo && (
-                <div>
-                  <div className="muted" style={{ fontSize: 11 }}>REPOS</div>
-                  <div className="mono">
-                    {selectedEdge.source_repo} → {selectedEdge.target_repo}
-                  </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {incomingLinks.length === 0 ? (
+                    <div className="text-xs text-on-surface-subtle">None in current view.</div>
+                  ) : (
+                    incomingLinks.map((e, idx) => (
+                      <div key={idx} className="p-2 rounded bg-surface-container border border-outline text-[11px] font-mono">
+                        <span className="text-primary font-semibold">{e.edge_type}</span> ←{" "}
+                        <span className="text-on-surface break-all">{e.source}</span>
+                      </div>
+                    ))
+                  )}
                 </div>
-              )}
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>SOURCE FILE</div>
-                <div className="mono">{selectedEdge.source_file || selectedEdge.source}</div>
               </div>
+
               <div>
-                <div className="muted" style={{ fontSize: 11 }}>TARGET</div>
-                <div className="mono">{selectedEdge.target}</div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 11 }}>LINE</div>
-                <div className="mono">{selectedEdge.line ?? "—"}</div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-muted mb-1">
+                  Outgoing ({outgoingLinks.length})
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {outgoingLinks.length === 0 ? (
+                    <div className="text-xs text-on-surface-subtle">None in current view.</div>
+                  ) : (
+                    outgoingLinks.map((e, idx) => (
+                      <div key={idx} className="p-2 rounded bg-surface-container border border-outline text-[11px] font-mono">
+                        <span className="text-primary font-semibold">{e.edge_type}</span> →{" "}
+                        <span className="text-on-surface break-all">{e.target}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
-          )}
-        </aside>
-      </div>
+          </>
+        ) : (
+          <div className="text-xs text-on-surface-subtle">
+            Click any graph node to inspect DITA metadata, links, and source XML.
+          </div>
+        )}
+      </aside>
+
+      <TopicContentModal
+        filePath={modalState.filePath}
+        initialMode={modalState.mode}
+        onClose={() => setModalState({ filePath: "", mode: "view" })}
+        onSaved={() => fetchGraph()}
+      />
     </div>
-  );
-}
-
-export default function GraphExplorer({ initialTopicId = "" }) {
-  return (
-    <ReactFlowProvider>
-      <GraphExplorerInner initialTopicId={initialTopicId} />
-    </ReactFlowProvider>
   );
 }

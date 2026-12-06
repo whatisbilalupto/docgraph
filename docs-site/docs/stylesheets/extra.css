@@ -1,0 +1,27 @@
+.dg-video-wrap {
+  margin: 1rem 0 1.5rem 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #0f172a;
+}
+
+.dg-video-wrap video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.dg-shot-wrap {
+  margin: 1rem 0 1.5rem 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.dg-shot-wrap img {
+  display: block;
+  width: 100%;
+  height: auto;
+}

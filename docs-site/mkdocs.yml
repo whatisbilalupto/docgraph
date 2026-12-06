@@ -1,0 +1,83 @@
+site_name: DocGraph Admin Guide
+site_description: Operator, Administrator, and Governance Guide for DocGraph DITA Workbench
+site_url: https://whatisbilalupto.github.io/docgraph/
+repo_url: https://github.com/whatisbilalupto/docgraph
+repo_name: whatisbilalupto/docgraph
+use_directory_urls: true
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Part 1 Get Started:
+      - 1. What is DocGraph?: get-started/01-what-is-docgraph.md
+      - 2. Install DocGraph: get-started/02-install-docgraph.md
+      - 3. Onboard in 5 Minutes: get-started/03-onboard-in-5-minutes.md
+  - Part 2 Explore & Understand:
+      - 4. Explore Your Doc Graph: explore/04-explore-doc-graph.md
+      - 5. Check Doc Health: explore/05-check-doc-health.md
+      - 6. See What Changed: explore/06-see-what-changed.md
+      - 7. Compare Visual Output: explore/07-compare-visual-output.md
+  - Part 3 Fix & Improve:
+      - 8. Fix Topic Placement: fix-improve/08-fix-topic-placement.md
+      - 9. Refactor Without Breaking Links: fix-improve/09-refactor-without-breaking-links.md
+      - 10. Find and Merge Duplicates: fix-improve/10-find-and-merge-duplicates.md
+      - 11. Manage Ditaval Profiles: fix-improve/11-manage-ditaval-profiles.md
+      - 12. Auto-Fix Broken Links: fix-improve/12-auto-fix-broken-links.md
+      - 13. Run a Smart Review: fix-improve/13-run-a-smart-review.md
+  - Part 4 Collaborate & Ask:
+      - 14. Collaborate on Docs: collaborate-ask/14-collaborate-on-docs.md
+      - 15. Ask Your Docs with GraphRAG: collaborate-ask/15-ask-with-graphrag.md
+      - 16. Manage Translations: collaborate-ask/16-manage-translations.md
+  - Part 5 Administer DocGraph:
+      - 17. Federate Multiple Repos: administer/17-federate-multiple-repos.md
+      - 18. Automate with the Doc Bot: administer/18-automate-with-doc-bot.md
+      - 19. Audit Activity: administer/19-audit-activity.md
+      - 20. Configure DocGraph: administer/20-configure-docgraph.md
+      - 21. Build an Ingest Pipeline: administer/21-build-ingest-pipeline.md
+      - 22. Manage Team Workflow: administer/22-manage-team-workflow.md
+      - 23. Configure LLM for DocGraph: administer/23-configure-llm.md
+  - Part 6 Maintain & Troubleshoot:
+      - 24. Ingest Safely with Atomic Transactions: maintain/24-ingest-safely-atomic-transactions.md
+      - 25. Back Up and Restore: maintain/25-back-up-and-restore.md
+      - 26. Troubleshoot Common Issues: maintain/26-troubleshoot-common-issues.md
+      - 27. Deploy Docs to GitHub Pages: maintain/27-deploy-docs-to-github-pages.md
+  - Appendix:
+      - A. API Reference: appendix/a-api-reference.md
+      - B. Keyboard Shortcuts: appendix/b-keyboard-shortcuts.md
+      - C. Glossary: appendix/c-glossary.md

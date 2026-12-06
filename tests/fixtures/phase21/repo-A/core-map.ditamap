@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="core-map">
+  <title>NimbusX Core Documentation</title>
+  <topicref href="install.dita"/>
+  <topicref href="quickstart.dita"/>
+  <topicref href="upgrade.dita"/>
+  <topicref href="troubleshoot.dita"/>
+  <topicref href="security.dita"/>
+</map>

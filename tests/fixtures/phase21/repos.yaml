@@ -1,0 +1,9 @@
+repos:
+  - name: repo-A
+    path: ./repo-A
+    url: https://github.com/org/repo-A
+    dashboard_url: http://localhost:5173
+  - name: repo-B
+    path: ./repo-B
+    url: https://github.com/org/repo-B
+    dashboard_url: http://localhost:5174

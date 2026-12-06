@@ -33,6 +33,13 @@ from docgraph.auth import (
 )
 from docgraph.bot import create_bot_router, load_bot_config
 from docgraph.editor import apply_change
+from docgraph.federation import (
+    FederationRegistry,
+    MultiRepoPRPlan,
+    execute_multi_repo_pr_step,
+    load_repos_config,
+    plan_multi_repo_pr,
+)
 from docgraph.graph.store import GraphStore
 from docgraph.i18n import (
     export_xliff_list,
@@ -237,6 +244,8 @@ _DEFAULT_LLM_SETTINGS: dict[str, Any] = {
 def create_app(
     repo_path: Path | str | None = None,
     db_path: Path | str | None = None,
+    *,
+    federation_config_path: Path | str | None = None,
 ) -> FastAPI:
     """Create and configure the DocGraph FastAPI application."""
     resolved_repo, resolved_db = _resolve_repo_and_db(repo_path, db_path)
@@ -256,6 +265,49 @@ def create_app(
     )
 
     impact_cache: dict[str, dict[str, Any]] = {}
+    federation_plans: dict[str, MultiRepoPRPlan] = {}
+    app.state.federation_config_path = federation_config_path
+    app.state.federation_registry = None
+    app.state.federation_executor = None
+
+    def _resolve_federation_config_path() -> Path | None:
+        injected = getattr(app.state, "federation_config_path", None)
+        if injected is not None and str(injected).strip():
+            return Path(str(injected))
+        env_cfg = os.environ.get("DOCGRAPH_REPOS_CONFIG", "").strip()
+        if env_cfg:
+            return Path(env_cfg)
+        for candidate in (
+            resolved_repo / "config" / "repos.yaml",
+            resolved_repo / "repos.yaml",
+            Path("config") / "repos.yaml",
+            Path("examples") / "federation-demo" / "repos.yaml",
+        ):
+            if candidate.exists() and candidate.is_file():
+                return candidate
+        return None
+
+    def _get_federation_registry() -> FederationRegistry:
+        injected_reg = getattr(app.state, "federation_registry", None)
+        if isinstance(injected_reg, FederationRegistry):
+            return injected_reg
+        cfg_path = _resolve_federation_config_path()
+        if cfg_path is not None:
+            repos = load_repos_config(cfg_path, repo_root=resolved_repo)
+            # If default config/repos.yaml points to non-existent sibling dirs and no explicit
+            # override was set, fall back to examples/federation-demo/repos.yaml if available.
+            if (
+                getattr(app.state, "federation_config_path", None) is None
+                and not os.environ.get("DOCGRAPH_REPOS_CONFIG", "").strip()
+                and repos
+                and not any(r.resolved_path().exists() for r in repos)
+            ):
+                demo_cfg = Path("examples") / "federation-demo" / "repos.yaml"
+                if demo_cfg.exists() and demo_cfg.is_file():
+                    cfg_path = demo_cfg
+                    repos = load_repos_config(cfg_path, repo_root=resolved_repo)
+            return FederationRegistry(repos, config_path=cfg_path, repo_root=resolved_repo)
+        return FederationRegistry([], repo_root=resolved_repo)
 
     def _get_store() -> GraphStore:
         return GraphStore(resolved_db)
@@ -1541,6 +1593,133 @@ def create_app(
             change_id=change_id.strip() if change_id and change_id.strip() else None,
             repo_path=resolved_repo,
         )
+
+    @app.get("/api/federation/repos")
+    def api_federation_repos() -> dict[str, Any]:
+        injected_reg = getattr(app.state, "federation_registry", None)
+        if isinstance(injected_reg, FederationRegistry) and injected_reg.repos:
+            return {"repos": [r.to_dict() for r in injected_reg.repos]}
+
+        cfg_path = _resolve_federation_config_path()
+        if cfg_path is None:
+            return {"repos": []}
+        try:
+            repos = load_repos_config(cfg_path, repo_root=resolved_repo)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"repos": [r.to_dict() for r in repos]}
+
+    @app.get("/api/federation/graph")
+    def api_federation_graph(
+        topic_id: str | None = Query(default=None),
+        repo: str | None = Query(default=None),
+        depth: int = Query(default=2, ge=0, le=10),
+    ) -> dict[str, Any]:
+        try:
+            registry = _get_federation_registry()
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return registry.get_graph(
+            topic_id=topic_id.strip() if topic_id and topic_id.strip() else None,
+            repo=repo.strip() if repo and repo.strip() else None,
+            depth=depth,
+        )
+
+    @app.post("/api/federation/plan")
+    async def api_federation_plan(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        spec: Any = payload
+        if "change_yaml" in payload and payload["change_yaml"] is not None:
+            spec = str(payload["change_yaml"])
+        elif "change" in payload and isinstance(payload["change"], dict):
+            spec = payload["change"]
+
+        try:
+            registry = _get_federation_registry()
+            plan = plan_multi_repo_pr(spec, registry=registry)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        federation_plans[plan.plan_id] = plan
+        return JSONResponse(status_code=200, content=plan.to_dict())
+
+    @app.post("/api/federation/execute")
+    async def api_federation_execute(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        if payload.get("approval") is not True:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Human approval required (approval=true)"},
+            )
+
+        repo_name = str(payload.get("repo_name") or payload.get("repo") or "").strip()
+        if not repo_name:
+            raise HTTPException(status_code=400, detail="'repo_name' is required.")
+
+        plan_id = str(payload.get("plan_id") or "").strip()
+        plan: MultiRepoPRPlan | None = federation_plans.get(plan_id) if plan_id else None
+        if plan is None and isinstance(payload.get("plan"), dict):
+            try:
+                plan = MultiRepoPRPlan.model_validate(payload["plan"])
+                federation_plans[plan.plan_id] = plan
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid 'plan' object: {exc}") from exc
+        if plan is None:
+            raise HTTPException(status_code=404, detail=f"Federation plan '{plan_id}' not found.")
+
+        dry_run = bool(payload.get("dry_run", False))
+        mark_merged = bool(payload.get("mark_merged", False))
+        simulate_failure = bool(payload.get("simulate_failure", False))
+
+        executor = getattr(app.state, "federation_executor", None)
+        if simulate_failure and executor is None:
+            def _failing_executor(*_args: Any, **_kwargs: Any) -> None:
+                raise RuntimeError(f"Simulated PR failure for repository '{repo_name}'")
+            executor = _failing_executor
+
+        try:
+            registry = _get_federation_registry()
+            result = execute_multi_repo_pr_step(
+                plan,
+                repo_name=repo_name,
+                approval=True,
+                executor=executor,
+                dry_run=dry_run,
+                registry=registry,
+                mark_merged=mark_merged,
+            )
+        except ApprovalRequiredError as exc:
+            return JSONResponse(status_code=403, content={"detail": str(exc)})
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result_dict = result.to_dict()
+        if not dry_run:
+            _record_activity(
+                resolved_db,
+                action="federation_pr_step",
+                change_id=plan.change_id or plan.plan_id,
+                actor=str(payload.get("actor") or "human"),
+                approved=True,
+                ai_suggestion=f"PR step {result.step_number} for {repo_name} ({result.file_count} files)",
+                human_override=result.warning or result.error or "",
+                details=result_dict,
+            )
+        return JSONResponse(status_code=200, content=result_dict)
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

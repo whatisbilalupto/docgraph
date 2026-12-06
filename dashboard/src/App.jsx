@@ -9,6 +9,7 @@ import HealthPage from "./pages/HealthPage.jsx";
 import TranslationPage from "./pages/TranslationPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
 import BotPage from "./pages/BotPage.jsx";
+import MultiRepoPage from "./pages/MultiRepoPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
 
 const NAV_ITEMS = [
@@ -18,6 +19,7 @@ const NAV_ITEMS = [
   { id: "DuplicatesPage", label: "Duplicates" },
   { id: "RefactorPage", label: "Refactor" },
   { id: "BotPage", label: "PR Bot" },
+  { id: "MultiRepoPage", label: "Multi-Repo" },
   { id: "TranslationPage", label: "Translation" },
   { id: "HealthPage", label: "Health" },
   { id: "ActivityLogPage", label: "Activity Log" },
@@ -82,6 +84,7 @@ export default function App() {
             />
           )}
           {activePage === "BotPage" && <BotPage initialPrNumber={initialPr} />}
+          {activePage === "MultiRepoPage" && <MultiRepoPage />}
           {activePage === "TranslationPage" && (
             <TranslationPage onOpenTopic={handleOpenTopicInGraph} />
           )}

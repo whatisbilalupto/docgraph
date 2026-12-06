@@ -19,8 +19,24 @@ Large DITA repositories rely on cross-references (`<xref>`), content reuse (`@co
   - **Command & Terminology Changes**: Fixes `<keydef>` once, updates `<task>` `<codeph>` and active prose safely, preserves troubleshooting error examples, code-block variables (`<codeblock>`, `<varname>`, `<parmname>`, `<apiname>`), and screenshot `<image alt="...">`, and never auto-fixes `conref` consumers.
   - **Placement, Duplicate & Orphan Detection**: Validates `product`, `version`, and `audience`, blocks near-duplicates (`similarity > 0.85`) with `xref`/`conref` reuse suggestions, ranks top-2 candidate maps + `insert_after` topic, requires explicit approval before inserting `<topicref>`, and detects orphan topics.
   - **PR Safety**: Never commits directly to `main`; splits PRs at `<= 50` files (`part-1`, `part-2`, ...) and aborts on concurrent external edits (`ConcurrentEditError`).
-- **Four Interfaces**: Typer CLI (`docgraph`), stdio JSON-RPC 2.0 MCP server (`docgraph mcp`), FastAPI REST backend (`docgraph.api.main:app`), and a 6-page React + Vite + React Flow dashboard (`dashboard/`).
-- **Local & Cloud LLM Agent (`docgraph/agent/`)**: Supports Ollama (default), LM Studio, vLLM, OpenAI, Anthropic, Google Gemini, or 100% offline **Rule-based** mode with automatic fallback when a local LLM is unreachable.
+- **Four Interfaces**: Typer CLI (`docgraph`, 16 commands), stdio JSON-RPC 2.0 MCP server (`docgraph mcp`), FastAPI REST backend (`docgraph.api.main:app`, 43 routes), and an 11-page React + Vite + React Flow dashboard (`dashboard/`).
+- **Local & Cloud LLM Agent (`docgraph/agent/`)**: Supports Ollama (default `llama3.1:8b`), LM Studio, vLLM, OpenAI, Anthropic, Google Gemini, or 100% offline **Rule-based** mode with automatic fallback when a local LLM is unreachable.
+- **V2 Governance, Refactoring & Automation**: AST-aware topic `split`/`merge`, GitHub/GitLab webhook PR bot, targeted DITA-OT HTML5/PDF builds, local semantic embeddings (`nomic-embed-text`), XLIFF 1.2/2.0 element-level translation impact, RBAC approval chains (`writer`/`lead`/`admin`), and multi-repo federation.
+
+### V1 vs V2 Feature Comparison
+
+| Capability | DocGraph V1 | DocGraph V2 |
+| --- | --- | --- |
+| Knowledge Graph & Incremental Indexer | `(file_path + product + version)` composite keys, git-diff 1-hop | Same V1 schema preserved + `docgraph migrate --from v1` |
+| Impact & Safe Editors | Mode B deprecation, command/terminology change, `<=50`-file PRs | Same V1 editors + automated translation & workflow hooks |
+| Topic Refactoring | Stubs only | Full AST-aware `docgraph split` & `docgraph merge` + `split-report.md` / `merge-report.md` |
+| Duplicate & Placement Detection | Lexical entity + `SequenceMatcher` (`>0.85` block) | Local semantic embeddings (`nomic-embed-text` / LM Studio / OpenAI) + lexical fallback |
+| PR Automation | CLI / Dashboard manual trigger | GitHub & GitLab webhook PR Bot (`/webhook/github`, `/webhook/gitlab`, `/docgraph approve|reject`) |
+| Publishing Validation | Structural `docgraph validate` | Targeted DITA-OT `INCLUDES`-closure builds (`POST /api/build`) & diagnostic parsing |
+| Localization Tracking | Out of scope in V1 | XLIFF 1.2/2.0 element-level invalidation (`translation_status`, `translation_impacts`) |
+| Governance & RBAC | Single human `approval=true` gate | `config/rbac.yaml` (`writer`/`lead`/`admin`), `>50`-file Lead+Admin chain, immutable `approvals` log |
+| Multi-Repository Support | Single repository | `config/repos.yaml` federation (`(repo, file_path, product, version)`), ordered multi-repo PR plans |
+| Dashboard UI | 6 pages | 11 pages (+ **Duplicates**, **Refactor**, **PR Bot**, **Multi-Repo**, **Translation**, Embeddings Settings) |
 
 ---
 
@@ -30,8 +46,13 @@ Large DITA repositories rely on cross-references (`<xref>`), content reuse (`@co
 ```text
 docgraph/
 ├── config/
-│   └── llm.yaml.example          # Default Ollama LLM configuration template
-├── dashboard/                    # React 18 + Vite + React Flow (@xyflow/react) UI
+│   ├── bot.yaml.example          # GitHub/GitLab PR bot webhook & token env config template
+│   ├── dita_ot.yaml              # DITA-OT publishing bridge configuration (DITA_OT_HOME)
+│   ├── embeddings.yaml           # Semantic embeddings config (Ollama nomic-embed-text default)
+│   ├── llm.yaml.example          # Default Ollama LLM configuration template (llama3.1:8b)
+│   ├── rbac.yaml                 # Role-based approval mapping (writer, lead, admin)
+│   └── repos.yaml                # Multi-repository federation registry template
+├── dashboard/                    # React 18 + Vite + React Flow (@xyflow/react) UI (11 pages)
 │   ├── package.json
 │   ├── vite.config.js            # Dev server on :5173 with /api -> :8000 proxy
 │   └── src/
@@ -39,26 +60,39 @@ docgraph/
 │       ├── api.js                # Fetch helpers for /api/*
 │       └── pages/
 │           ├── GraphExplorer.jsx # <=200-node paginated graph, 1/2-hop, node/edge panels
-│           ├── ChangesPage.jsx   # AI assistant, impact donut chart, Preview PR / Approve
-│           ├── PlacementPage.jsx # .dita upload, duplicate check, map insertion
-│           ├── HealthPage.jsx    # Orphans, broken links, duplicates, unused keys
+│           ├── ChangesPage.jsx   # AI assistant, impact donut chart, RBAC approval chain, Preview/Approve
+│           ├── PlacementPage.jsx # .dita upload, semantic/lexical duplicate check, map insertion
+│           ├── DuplicatesPage.jsx# Semantic & lexical duplicate detection + one-click Merge draft
+│           ├── RefactorPage.jsx  # AST-aware Split & Merge topic workflows
+│           ├── BotPage.jsx       # PR Bot runs, DocGraph Impact checklist, approve/exclude
+│           ├── MultiRepoPage.jsx # Federated graph & dependency-ordered multi-repo PR planner
+│           ├── TranslationPage.jsx# XLIFF 1.2/2.0 element invalidation status & export
+│           ├── HealthPage.jsx    # Orphans, broken links, duplicates, unused keys, DITA-OT builds
 │           ├── ActivityLogPage.jsx
-│           └── SettingsPage.jsx  # LLM provider config & connection test
+│           └── SettingsPage.jsx  # LLM & Embeddings provider config + live connection test
 ├── docgraph/
 │   ├── parser/                   # lxml DITA topic & map parser (dita_parser.py, models.py)
-│   ├── graph/                    # SQLite store & cycle-safe BFS traversal (store.py, models.py)
+│   ├── graph/                    # SQLite store, cycle-safe BFS traversal, V1->V2 migration (migrate.py)
 │   ├── indexer/                  # Full + git-diff 1-hop incremental indexer (indexer.py, git_diff.py)
 │   ├── intent/                   # YAML & Jira ChangeIntent parser + conflict detection
 │   ├── impact/                   # Transitive BFS impact engine & 4-way classifier
 │   ├── editor/                   # Mode B, command/term, hardening, and <=50-file git PR batching
 │   ├── placement/                # Placement scoring, >0.85 duplicate blocking, orphan detection
 │   ├── validator/                # XML, xref, active-map, keyref, conref, and hash safety checks
+│   ├── refactor/                 # V2 AST-aware topic split & merge (split.py, merge.py)
+│   ├── bot/                      # V2 GitHub & GitLab webhook PR bot + bot_runs store
+│   ├── publish/                  # V2 DITA-OT INCLUDES closure & targeted build diagnostics
+│   ├── semantic/                 # V2 local/OpenAI embeddings, cosine similarity, lexical fallback
+│   ├── i18n/                     # V2 XLIFF 1.2/2.0 parsing & element-level translation impact
+│   ├── auth/                     # V2 RBAC policy engine & immutable SQLite approvals audit log
+│   ├── federation/               # V2 cross-repo registry & ordered multi-repo PR planner
 │   ├── mcp/                      # JSON-RPC 2.0 stdio MCP server & 6 graph tools
-│   ├── cli/main.py               # Typer CLI entrypoint (11 commands)
-│   ├── api/main.py               # FastAPI backend (17 /api/* endpoints)
+│   ├── cli/main.py               # Typer CLI entrypoint (16 commands)
+│   ├── api/main.py               # FastAPI backend (/api/* + /webhook/* endpoints)
 │   └── agent/                    # Local/cloud LLM service, guardrails, rule-based fallback
 ├── examples/
 │   ├── nimbusx-demo/             # 500-topic NimbusX demo corpus (5 guides x 100 + shared/orphans/maps)
+│   ├── federation-demo/          # Two-repo federation demo (docs-core + docs-components + repos.yaml)
 │   ├── deprecate-v2.yaml
 │   ├── command-change.yaml
 │   ├── command-change-output-to-format.yaml
@@ -67,9 +101,12 @@ docgraph/
 │   └── new-topic-install-k8s.dita
 ├── scripts/
 │   └── generate_nimbusx_demo.py  # Programmatic generator for examples/nimbusx-demo/
-├── tests/                        # Phase 0–15 test suite (167 tests)
-├── DEMO.md                       # Step-by-step demo & video walkthrough
-├── V2_ROADMAP.md                 # Planned V2 capabilities
+├── tests/                        # Phase 0–22 test suite (216+ tests)
+├── DEMO.md                       # Step-by-step V1 demo & video walkthrough
+├── V2_DEMO.md                    # Complete 7-demo V2 walkthrough
+├── MIGRATION_V1_TO_V2.md         # Step-by-step V1 -> V2 upgrade guide
+├── V2_ROADMAP.md                 # V2 capability specification (completed)
+├── V3_ROADMAP.md                 # Planned V3 capabilities
 ├── docker-compose.yml            # Optional Compose stack (api + dashboard + ollama)
 ├── pyproject.toml                # Python >=3.11 packaging & dependencies
 └── pytest.ini                    # Pytest configuration (testpaths = tests)
@@ -129,7 +166,12 @@ cd ..
 | Variable | Default | Controlled Component | Description |
 | --- | --- | --- | --- |
 | `DOCGRAPH_REPO` | `.` (or `examples/nimbusx-demo` if indexed) | `docgraph/api/main.py` | Default DITA repository root served by FastAPI. |
-| `OPENAI_API_KEY` | `None` | `docgraph/agent/config.py` | API key used when `provider: openai`. |
+| `DOCGRAPH_REPOS_CONFIG` | `None` | `docgraph/api/main.py` | Path to multi-repo federation YAML (e.g. `examples/federation-demo/repos.yaml`). |
+| `DITA_OT_HOME` | `None` | `docgraph/publish/dita_ot.py` | Path to local DITA-OT installation (`bin/dita`). |
+| `DITA_OT_MOCK` | `false` | `docgraph/publish/dita_ot.py` | Set `true` for deterministic mock DITA-OT builds without an installation. |
+| `GITHUB_WEBHOOK_SECRET` | `None` | `docgraph/bot/webhook.py` | HMAC-SHA256 webhook secret referenced by `config/bot.yaml`. |
+| `GITHUB_TOKEN` / `GITLAB_TOKEN` | `None` | `docgraph/bot/webhook.py` | Git provider API tokens for PR bot comments (strictly via env vars). |
+| `OPENAI_API_KEY` | `None` | `docgraph/agent/config.py`, `docgraph/semantic/` | API key used when `provider: openai` (LLM or embeddings). |
 | `ANTHROPIC_API_KEY` | `None` | `docgraph/agent/config.py` | API key used when `provider: anthropic`. |
 | `GEMINI_API_KEY` | `None` | `docgraph/agent/config.py` | API key used when `provider: gemini`. |
 
@@ -150,6 +192,13 @@ Settings in `config/llm.yaml`:
 | `temperature` | `0.1` | Sampling temperature. |
 | `max_tokens` | `2000` | Maximum completion tokens. |
 | `timeout` | `60` | HTTP timeout in seconds (also accepts `timeout_seconds`). |
+
+### V2 Configuration Files (`config/`)
+- `config/embeddings.yaml`: Semantic embedding provider (`ollama`, `lm_studio`, `openai`), model (`nomic-embed-text`), `base_url` (`http://localhost:11434`), and duplicate `threshold` (`0.85`).
+- `config/rbac.yaml`: User role assignments (`writer`, `lead`, `admin`) controlling approval chains (`>50` files requires `lead` + `admin`).
+- `config/bot.yaml.example`: Template for GitHub/GitLab PR bot (`github_app_id`, env var names for secrets/tokens, `max_pr_files: 50`, `rbac`). Copy to `config/bot.yaml` without committing secrets.
+- `config/dita_ot.yaml`: DITA-OT bridge settings (`dita_ot_path_env: DITA_OT_HOME`, `default_format: html5`, `timeout_seconds: 300`).
+- `config/repos.yaml`: Multi-repository federation registry (`repos` with `name`, `path`, `url`, `dashboard_url`).
 
 ### Graph Database Location
 By default, `docgraph index --repo <path>` writes the SQLite database to `<repo>/.docgraph/docgraph.db` (configurable via `--db`).
@@ -182,6 +231,14 @@ docgraph graph --topic install-guide/install-overview.dita --repo examples/nimbu
 # 6. Parse a single DITA file or start the stdio MCP server
 docgraph parse examples/nimbusx-demo/install-guide/install-overview.dita --summary
 docgraph mcp
+
+# 7. V2 Refactoring, Semantic Embeddings & V1 -> V2 Migration
+docgraph migrate --from v1 --repo examples/nimbusx-demo --dry-run
+docgraph migrate --from v1 --repo examples/nimbusx-demo
+docgraph embed --reindex --repo examples/nimbusx-demo
+docgraph duplicates --semantic --repo examples/nimbusx-demo
+docgraph split --plan <split-plan.yaml> --repo <repo> --dry-run
+docgraph merge --plan <merge-plan.yaml> --repo <repo> --dry-run
 ```
 
 ### FastAPI Server & Endpoints
@@ -208,7 +265,16 @@ Key endpoints (`docgraph/api/main.py`):
 - `GET /api/placement?new_topic=examples/new-topic-install-k8s.dita`, `POST /api/placement/upload`, `POST /api/placement/insert` (`"approval": true` required)
 - `GET /api/activity`, `POST /api/activity`
 - `GET /api/settings/llm`, `POST /api/settings/llm`, `POST /api/settings/llm/test`
+- `GET /api/settings/embeddings`, `POST /api/settings/embeddings`, `POST /api/settings/embeddings/test`
 - `POST /api/agent/propose` (`{"prompt": "Deprecate NimbusX v2, move to v3, EOL Dec 31"}`) & `POST /api/agent/classify`
+- `GET /api/changes/presets`
+- `POST /api/split` & `POST /api/merge` (`"approval": true`, `lead`/`admin` role)
+- `POST /webhook/github`, `POST /webhook/gitlab`, `GET /api/bot/prs`, `POST /api/bot/prs/{pr_number}/approve`, `POST /api/bot/prs/{pr_number}/reject`
+- `POST /api/build`, `GET /api/builds`, `GET /api/build/{build_id}`
+- `GET /api/duplicates?mode=semantic`, `POST /api/embed/reindex`
+- `GET /api/translation-impact`, `GET /api/translation-status`, `POST /api/translation-impact/record`, `GET /api/translation-export`
+- `POST /api/approve`, `POST /api/reject`, `GET /api/approvals`
+- `GET /api/federation/repos`, `GET /api/federation/graph`, `POST /api/federation/plan`, `POST /api/federation/execute`
 
 ### Dashboard UI
 In a second terminal:
@@ -216,11 +282,11 @@ In a second terminal:
 cd dashboard
 npm run dev
 ```
-Open `http://localhost:5173` to use **Graph Explorer**, **Changes** (AI Change Assistant + impact donut chart + PR preview/approval), **Placement**, **Health**, **Activity Log**, and **Settings**.
+Open `http://localhost:5173` to use **Graph Explorer**, **Changes** (AI Change Assistant + impact donut chart + RBAC approval chain + PR preview/approval), **Placement**, **Duplicates**, **Refactor**, **PR Bot**, **Multi-Repo**, **Translation**, **Health** (+ DITA-OT build reports), **Activity Log**, and **Settings** (LLM & Embeddings provider configuration). See [V2_DEMO.md](V2_DEMO.md) for guided walkthroughs of all 7 V2 workflows.
 
 ### Running Tests
 ```powershell
-# Run the full test suite (167 tests across Phases 0–15)
+# Run the full test suite (216+ tests across Phases 0–22)
 pytest -q
 
 # Run a specific phase
@@ -242,7 +308,7 @@ pytest -v tests/test_phase10_demo_data.py
 - **SQLite Indexes**: `GraphStore` (`docgraph/graph/store.py`) indexes `topics(file_path)`, `topics(product, version)`, `maps(product, version)`, `keys(key_name)`, and `edges(source|target|edge_type)`. Keep `.docgraph/docgraph.db` on fast local SSD storage (avoid network-mounted SQLite files under concurrent writes).
 - **Dashboard Graph Virtualization/Pagination**: `/api/graph` enforces `limit <= 200` (`offset` pagination) so repositories with 500+ topics render smoothly in `@xyflow/react` without browser memory spikes.
 - **PR Size Guardrails**: `create_pr_batches` (`docgraph/editor/git_pr.py`) splits large edits into batches of `<= 50` files (`part-1`, `part-2`, ...) and `EditSafetyGuard` (`docgraph/validator/safety.py`) aborts on concurrent disk modifications.
-- **V2 Scaling Path**: See [V2_ROADMAP.md](V2_ROADMAP.md) for planned multi-repo federation, DITA-OT publishing bridge, and local embedding similarity.
+- **V2 & V3 Roadmaps**: See [V2_ROADMAP.md](V2_ROADMAP.md) (delivered in V2), [MIGRATION_V1_TO_V2.md](MIGRATION_V1_TO_V2.md), and [V3_ROADMAP.md](V3_ROADMAP.md) for planned V3 capabilities (atomic multi-repo transactions, real-time collaborative editing, high-confidence AI auto-fix, visual DITA diff).
 
 ---
 

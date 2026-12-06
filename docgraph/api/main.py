@@ -14,6 +14,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import httpx
+import yaml
 
 from docgraph.agent import (
     DocGraphAgent,
@@ -68,7 +70,9 @@ from docgraph.refactor import (
     split_topic,
 )
 from docgraph.semantic import (
+    EmbeddingsConfig,
     find_semantic_duplicates,
+    load_embeddings_config,
     reindex_embeddings,
     suggest_placement_semantic,
 )
@@ -954,6 +958,213 @@ def create_app(
                 "message": f"Invalid LLM config: {exc}",
             }
         return test_llm_connection(cfg)
+
+    def _resolve_embeddings_config_path(*, for_write: bool = False) -> Path:
+        injected = getattr(app.state, "embeddings_config_path", None)
+        if injected is not None and str(injected).strip():
+            return Path(str(injected))
+        repo_cfg = resolved_repo / "config" / "embeddings.yaml"
+        if repo_cfg.is_file():
+            return repo_cfg
+        cwd_cfg = Path("config") / "embeddings.yaml"
+        if not for_write:
+            return cwd_cfg if cwd_cfg.is_file() else repo_cfg
+        try:
+            resolved_repo.resolve().relative_to(Path.cwd().resolve())
+            repo_inside_cwd = True
+        except ValueError:
+            repo_inside_cwd = False
+        if (resolved_repo / "config").is_dir():
+            return repo_cfg
+        if repo_inside_cwd and (cwd_cfg.exists() or Path("config").is_dir()):
+            return cwd_cfg
+        return repo_cfg
+
+    def _load_active_embeddings_config() -> EmbeddingsConfig:
+        cfg_path = _resolve_embeddings_config_path(for_write=False)
+        if cfg_path.is_file():
+            return load_embeddings_config(cfg_path)
+        return load_embeddings_config()
+
+    def _embeddings_public_dict(cfg: EmbeddingsConfig) -> dict[str, Any]:
+        env_name = cfg.openai_api_key_env or "OPENAI_API_KEY"
+        return {
+            "provider": cfg.provider,
+            "base_url": cfg.base_url,
+            "model": cfg.model,
+            "threshold": cfg.threshold,
+            "timeout": cfg.timeout,
+            "max_chunk_tokens": cfg.max_chunk_tokens,
+            "openai_api_key_env": env_name,
+            "api_key_configured": bool(os.environ.get(env_name, "").strip()),
+        }
+
+    def _parse_embeddings_payload(payload: dict[str, Any]) -> EmbeddingsConfig:
+        sanitized = {k: v for k, v in payload.items() if k != "api_key"}
+        return EmbeddingsConfig.model_validate(sanitized)
+
+    @app.get("/api/settings/embeddings")
+    def get_embeddings_settings() -> dict[str, Any]:
+        cfg = _load_active_embeddings_config()
+        return _embeddings_public_dict(cfg)
+
+    @app.post("/api/settings/embeddings")
+    async def post_embeddings_settings(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        try:
+            cfg = _parse_embeddings_payload(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid embeddings settings: {exc}") from exc
+
+        yaml_data = {
+            "provider": cfg.provider,
+            "model": cfg.model,
+            "base_url": cfg.base_url,
+            "threshold": cfg.threshold,
+            "timeout": cfg.timeout,
+            "max_chunk_tokens": cfg.max_chunk_tokens,
+            "openai_api_key_env": cfg.openai_api_key_env or "OPENAI_API_KEY",
+        }
+        target_path = _resolve_embeddings_config_path(for_write=True)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_text(yaml.safe_dump(yaml_data, sort_keys=False), encoding="utf-8")
+
+        return {
+            "saved": True,
+            "settings": _embeddings_public_dict(cfg),
+            "config_path": str(target_path),
+        }
+
+    @app.post("/api/settings/embeddings/test")
+    async def test_embeddings_settings(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+
+        try:
+            cfg = _parse_embeddings_payload(payload) if payload else _load_active_embeddings_config()
+        except Exception as exc:
+            return {
+                "ok": False,
+                "provider": str(payload.get("provider") or ""),
+                "base_url": str(payload.get("base_url") or ""),
+                "model": str(payload.get("model") or ""),
+                "message": f"Invalid embeddings config: {exc}",
+            }
+
+        timeout = min(float(cfg.timeout or 5.0), 5.0)
+        base = (cfg.base_url or "").strip().rstrip("/")
+        if not base:
+            return {
+                "ok": False,
+                "provider": cfg.provider,
+                "base_url": "",
+                "model": cfg.model,
+                "message": "Base URL is required to test embeddings connection.",
+            }
+
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                if cfg.provider == "ollama":
+                    ollama_base = base[:-3] if base.endswith("/v1") else base
+                    tags_url = f"{ollama_base}/api/tags"
+                    resp = client.get(tags_url)
+                    if resp.status_code < 400:
+                        return {
+                            "ok": True,
+                            "provider": cfg.provider,
+                            "base_url": cfg.base_url,
+                            "model": cfg.model,
+                            "message": f"Connected ({resp.status_code}) to {tags_url}",
+                        }
+                    if resp.status_code in (404, 405):
+                        emb_url = f"{ollama_base}/api/embeddings"
+                        resp2 = client.post(
+                            emb_url,
+                            json={"model": cfg.model, "prompt": "ping"},
+                        )
+                        if resp2.status_code < 400:
+                            return {
+                                "ok": True,
+                                "provider": cfg.provider,
+                                "base_url": cfg.base_url,
+                                "model": cfg.model,
+                                "message": f"Connected ({resp2.status_code}) to {emb_url}",
+                            }
+                        return {
+                            "ok": False,
+                            "provider": cfg.provider,
+                            "base_url": cfg.base_url,
+                            "model": cfg.model,
+                            "message": f"HTTP {resp2.status_code} from {emb_url}",
+                        }
+                    return {
+                        "ok": False,
+                        "provider": cfg.provider,
+                        "base_url": cfg.base_url,
+                        "model": cfg.model,
+                        "message": f"HTTP {resp.status_code} from {tags_url}",
+                    }
+
+                headers: dict[str, str] = {}
+                if cfg.provider == "openai":
+                    env_name = cfg.openai_api_key_env or "OPENAI_API_KEY"
+                    api_key = os.environ.get(env_name, "").strip()
+                    if api_key:
+                        headers["Authorization"] = f"Bearer {api_key}"
+
+                probe_url = base if base.endswith("/models") else f"{base}/models"
+                resp = client.get(probe_url, headers=headers)
+                if resp.status_code == 404 and not base.endswith("/v1") and not base.endswith("/models"):
+                    probe_url = f"{base}/v1/models"
+                    resp = client.get(probe_url, headers=headers)
+
+                if resp.status_code < 400:
+                    return {
+                        "ok": True,
+                        "provider": cfg.provider,
+                        "base_url": cfg.base_url,
+                        "model": cfg.model,
+                        "message": f"Connected ({resp.status_code}) to {probe_url}",
+                    }
+                if resp.status_code in (401, 403) and cfg.provider == "openai":
+                    env_name = cfg.openai_api_key_env or "OPENAI_API_KEY"
+                    return {
+                        "ok": False,
+                        "provider": cfg.provider,
+                        "base_url": cfg.base_url,
+                        "model": cfg.model,
+                        "message": f"Unauthorized (HTTP {resp.status_code}) - set {env_name} environment variable",
+                    }
+                return {
+                    "ok": False,
+                    "provider": cfg.provider,
+                    "base_url": cfg.base_url,
+                    "model": cfg.model,
+                    "message": f"HTTP {resp.status_code} from {probe_url}",
+                }
+        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError, OSError, httpx.HTTPError) as exc:
+            hint = (
+                f" Start Ollama and run 'ollama pull {cfg.model}'."
+                if cfg.provider == "ollama"
+                else ""
+            )
+            return {
+                "ok": False,
+                "provider": cfg.provider,
+                "base_url": cfg.base_url,
+                "model": cfg.model,
+                "message": f"Embeddings provider '{cfg.provider}' not reachable at {cfg.base_url}: {exc}.{hint}".strip(),
+            }
 
     @app.post("/api/agent/propose")
     async def agent_propose(request: Request) -> dict[str, Any]:

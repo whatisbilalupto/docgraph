@@ -12,7 +12,7 @@ import typer
 
 from docgraph import __version__
 from docgraph.editor import apply_change
-from docgraph.graph import GraphStore
+from docgraph.graph import GraphStore, migrate_v1_to_v2
 from docgraph.impact import analyze_impact
 from docgraph.indexer import index_repo
 from docgraph.intent import ChangeIntent, IntentValidationError, parse_change_yaml, parse_jira_ticket
@@ -1200,6 +1200,81 @@ def duplicates(
             f"  - {pair.title_a!r} ({pair.file_path_a}) <-> {pair.title_b!r} ({pair.file_path_b}) "
             f"[semantic={sem_str}, lexical={pair.lexical_score:.2f}]"
         )
+
+
+@app.command()
+def migrate(
+    from_version: str = typer.Option(
+        "v1",
+        "--from",
+        help="Source schema version to migrate from (supported: v1).",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Preview V2 schema/config migration without modifying SQLite.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print migration report as JSON to stdout.",
+    ),
+) -> None:
+    """Migrate an existing V1 DocGraph SQLite database and repo configs to V2."""
+    try:
+        result = migrate_v1_to_v2(
+            repo_path=repo,
+            db_path=db,
+            source_version=from_version,
+            dry_run=dry_run,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        if json_output:
+            typer.echo(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(result.to_json())
+        if not result.ok:
+            raise typer.Exit(code=1)
+        return
+
+    typer.echo(result.message)
+    typer.echo(
+        f"V1 row counts: before={result.v1_row_counts_before} after={result.v1_row_counts_after} "
+        f"(preserved={result.data_preserved})"
+    )
+    typer.echo(
+        f"V2 tables: created={result.v2_tables_created} existing={result.v2_tables_existing}"
+    )
+    typer.echo(
+        f"V2 triggers: created={result.v2_triggers_created} existing={result.v2_triggers_existing}"
+    )
+    if result.change_files_checked:
+        typer.echo("V1 change*.yaml compatibility:")
+        for item in result.change_files_checked:
+            status = "OK" if item["valid"] else f"ERROR ({item['error']})"
+            typer.echo(f"  - {item['file']}: {status}")
+    typer.echo("V2 config files:")
+    for cfg_name, info in result.config_status.items():
+        loc = info["location"]
+        typer.echo(f"  - {cfg_name}: {loc}")
+
+    if not result.ok:
+        raise typer.Exit(code=1)
 
 
 @app.command()

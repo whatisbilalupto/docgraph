@@ -132,6 +132,24 @@ class GraphStore:
                     updated_at TEXT NOT NULL DEFAULT ''
                 );
 
+                CREATE TABLE IF NOT EXISTS ditaval_profiles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    name TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    conditions TEXT NOT NULL DEFAULT '{}',
+                    UNIQUE(repo_id, file_path)
+                );
+
+                CREATE TABLE IF NOT EXISTS subject_schemes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id INTEGER NOT NULL DEFAULT 1,
+                    attribute TEXT NOT NULL,
+                    allowed_values TEXT NOT NULL DEFAULT '[]',
+                    file_path TEXT NOT NULL DEFAULT '',
+                    UNIQUE(repo_id, attribute, file_path)
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_topics_file_path ON topics(file_path);
                 CREATE INDEX IF NOT EXISTS idx_topics_prod_ver ON topics(product, version);
                 CREATE INDEX IF NOT EXISTS idx_maps_file_path ON maps(file_path);

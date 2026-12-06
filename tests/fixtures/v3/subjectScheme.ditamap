@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<subjectScheme>
+  <subjectHead>
+    <subjectHeadMeta>
+      <navtitle>DocGraph Product Taxonomy</navtitle>
+    </subjectHeadMeta>
+  </subjectHead>
+  <subjectdef keys="products">
+    <subjectdef keys="enterprise"/>
+    <subjectdef keys="cloud"/>
+    <subjectdef keys="starter"/>
+  </subjectdef>
+  <enumerationdef>
+    <attributedef name="product"/>
+    <subjectdef keyref="products"/>
+  </enumerationdef>
+</subjectScheme>

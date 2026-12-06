@@ -646,6 +646,7 @@ def run_dita_ot_build(
     mock: bool | None = None,
     db_path: str | Path | None = None,
     persist: bool = True,
+    ditaval_file: str | Path | None = None,
 ) -> BuildReport:
     """Execute a targeted DITA-OT build for a single map into a temporary directory."""
     start_ns = time.perf_counter_ns()
@@ -685,10 +686,28 @@ def run_dita_ot_build(
         _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
         return report
 
+    resolved_filter: Path | None = None
+    filter_label = ""
+    if ditaval_file is not None and str(ditaval_file).strip():
+        raw_filter = Path(str(ditaval_file).strip())
+        if resolved_repo is not None and not raw_filter.is_absolute():
+            resolved_filter = (resolved_repo / raw_filter).resolve()
+        else:
+            resolved_filter = raw_filter.resolve() if raw_filter.exists() else raw_filter
+        filter_label = normalize_path(str(resolved_filter))
+
     env_mock = os.environ.get("DITA_OT_MOCK", "").strip().lower() in {"1", "true", "yes"}
     is_mock = mock if mock is not None else env_mock
     if is_mock:
         out_dir = tempfile.mkdtemp(prefix="docgraph-dita-ot-mock-")
+        mock_cmd = [
+            "dita",
+            f"--input={full_map}",
+            f"--format={fmt}",
+            f"--output={out_dir}",
+        ]
+        if resolved_filter is not None:
+            mock_cmd.append(f"--filter={resolved_filter}")
         duration = round((time.perf_counter_ns() - start_ns) / 1_000_000_000, 4)
         report = BuildReport(
             map=norm_map,
@@ -696,6 +715,8 @@ def run_dita_ot_build(
             status=BuildStatus.SUCCESS.value,
             duration=duration,
             output_dir=out_dir,
+            ditaval_file=filter_label,
+            command=mock_cmd,
             message=f"Simulated DITA-OT {fmt} build succeeded for {norm_map}",
         )
         _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
@@ -709,6 +730,7 @@ def run_dita_ot_build(
             format=fmt,
             status=BuildStatus.SKIPPED.value,
             duration=duration,
+            ditaval_file=filter_label,
             message="DITA-OT not found at $DITA_OT_HOME - Install or set path",
         )
         _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
@@ -721,6 +743,8 @@ def run_dita_ot_build(
         f"--format={fmt}",
         f"--output={out_dir}",
     ]
+    if resolved_filter is not None:
+        cmd.append(f"--filter={resolved_filter}")
 
     try:
         proc = subprocess.run(
@@ -756,6 +780,8 @@ def run_dita_ot_build(
             message=timeout_err,
             output_dir=out_dir,
             log_output=combined,
+            ditaval_file=filter_label,
+            command=cmd,
         )
         _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
         return report
@@ -770,6 +796,8 @@ def run_dita_ot_build(
             duration=duration,
             message=err_msg,
             output_dir=out_dir,
+            ditaval_file=filter_label,
+            command=cmd,
         )
         _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
         return report
@@ -813,6 +841,8 @@ def run_dita_ot_build(
         message=message,
         output_dir=out_dir,
         log_output=combined_log,
+        ditaval_file=filter_label,
+        command=cmd,
     )
     _maybe_persist_report(report, db_path=db_path, repo_path=resolved_repo, persist=persist)
     return report
@@ -865,6 +895,7 @@ def build_impacted_maps(
     mock: bool | None = None,
     max_workers: int | None = None,
     persist: bool = True,
+    ditaval_file: str | Path | None = None,
 ) -> BatchBuildResult:
     """Compute INCLUDES closure for changed_files and run DITA-OT builds up to max_parallel_builds."""
     start_ns = time.perf_counter_ns()
@@ -923,6 +954,7 @@ def build_impacted_maps(
             mock=mock,
             db_path=None,
             persist=False,
+            ditaval_file=ditaval_file,
         )
 
     if workers == 1:

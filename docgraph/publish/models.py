@@ -116,6 +116,8 @@ class BuildReport(BaseModel):
     message: str = ""
     output_dir: str = ""
     log_output: str = ""
+    ditaval_file: str = ""
+    command: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> dict[str, Any]:

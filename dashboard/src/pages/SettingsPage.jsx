@@ -2,83 +2,86 @@ import React, { useEffect, useState } from "react";
 import { apiGet, apiPostJson } from "../api.js";
 
 const PROVIDERS = [
-  { id: "ollama", label: "Ollama (Local)", defaultUrl: "http://localhost:11434/v1", defaultModel: "llama3.1:8b" },
-  { id: "lm_studio", label: "LM Studio (Local)", defaultUrl: "http://localhost:1234/v1", defaultModel: "local-model" },
-  { id: "vllm", label: "vLLM (Local)", defaultUrl: "http://localhost:8001/v1", defaultModel: "meta-llama/Llama-3.1-8B-Instruct" },
+  { id: "ollama", label: "Ollama", defaultUrl: "http://localhost:11434/v1", defaultModel: "llama3.1:8b" },
+  { id: "lm_studio", label: "LM Studio", defaultUrl: "http://localhost:1234/v1", defaultModel: "local-model" },
+  { id: "vllm", label: "vLLM", defaultUrl: "http://localhost:8001/v1", defaultModel: "meta-llama/Llama-3.1-8B-Instruct" },
   { id: "openai", label: "OpenAI", defaultUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini" },
-  { id: "anthropic", label: "Anthropic", defaultUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-sonnet-latest" },
-  { id: "gemini", label: "Google Gemini", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash" },
-  { id: "rule_based", label: "Rule-based only (Offline deterministic)", defaultUrl: "", defaultModel: "none" },
-];
-
-const EMBEDDING_PROVIDERS = [
-  { id: "ollama", label: "Ollama (Local)", defaultUrl: "http://localhost:11434", defaultModel: "nomic-embed-text" },
-  { id: "lm_studio", label: "LM Studio (Local)", defaultUrl: "http://localhost:1234", defaultModel: "nomic-embed-text" },
-  { id: "openai", label: "OpenAI (via OPENAI_API_KEY)", defaultUrl: "https://api.openai.com/v1", defaultModel: "text-embedding-3-small" },
+  { id: "anthropic", label: "Claude", defaultUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-sonnet-latest" },
+  { id: "gemini", label: "Gemini", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash" },
+  { id: "rule_based", label: "Rule-based only", defaultUrl: "", defaultModel: "none" },
 ];
 
 export default function SettingsPage() {
+  const [subTab, setSubTab] = useState("LLM");
+
+  // LLM state
   const [provider, setProvider] = useState("ollama");
   const [baseUrl, setBaseUrl] = useState("http://localhost:11434/v1");
-  const [model, setModel] = useState("llama3.1");
+  const [model, setModel] = useState("llama3.1:8b");
   const [temperature, setTemperature] = useState(0.1);
   const [apiKey, setApiKey] = useState("");
-  const [statusMsg, setStatusMsg] = useState("");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [testing, setTesting] = useState(false);
-  const [saving, setSaving] = useState(false);
 
-  // V2 Embeddings settings state
+  // Embeddings state
   const [embProvider, setEmbProvider] = useState("ollama");
   const [embBaseUrl, setEmbBaseUrl] = useState("http://localhost:11434");
   const [embModel, setEmbModel] = useState("nomic-embed-text");
   const [embThreshold, setEmbThreshold] = useState(0.85);
-  const [embApiKeyEnv, setEmbApiKeyEnv] = useState("OPENAI_API_KEY");
-  const [embApiKeyConfigured, setEmbApiKeyConfigured] = useState(false);
-  const [embStatusMsg, setEmbStatusMsg] = useState("");
-  const [embErrorMsg, setEmbErrorMsg] = useState("");
-  const [embTesting, setEmbTesting] = useState(false);
-  const [embSaving, setEmbSaving] = useState(false);
+
+  // RBAC, Bot, DITA-OT state
+  const [rbacUsersText, setRbacUsersText] = useState("alice: writer\nbob: lead\ncarol: admin");
+  const [blockSelfApproval, setBlockSelfApproval] = useState(true);
+  const [botConfig, setBotConfig] = useState({ max_pr_files: 50, timeout_seconds: 120, dashboard_base_url: "http://localhost:5173" });
+  const [ditaOtConfig, setDitaOtConfig] = useState({ dita_ot_path: "${DITA_OT_HOME}", default_format: "html5", timeout_seconds: 300, max_parallel_builds: 2 });
+
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     apiGet("/settings/llm")
-      .then((data) => {
-        if (data.provider) setProvider(data.provider);
-        if (data.base_url !== undefined) setBaseUrl(data.base_url);
-        if (data.model !== undefined) setModel(data.model);
-        if (data.temperature !== undefined) setTemperature(Number(data.temperature));
-        if (data.api_key !== undefined) setApiKey(data.api_key);
+      .then((d) => {
+        if (d.provider) setProvider(d.provider);
+        if (d.base_url !== undefined) setBaseUrl(d.base_url);
+        if (d.model !== undefined) setModel(d.model);
+        if (d.temperature !== undefined) setTemperature(Number(d.temperature));
       })
       .catch(() => {});
 
     apiGet("/settings/embeddings")
-      .then((data) => {
-        if (data.provider) setEmbProvider(data.provider);
-        if (data.base_url !== undefined) setEmbBaseUrl(data.base_url);
-        if (data.model !== undefined) setEmbModel(data.model);
-        if (data.threshold !== undefined) setEmbThreshold(Number(data.threshold));
-        if (data.openai_api_key_env !== undefined) setEmbApiKeyEnv(data.openai_api_key_env);
-        if (data.api_key_configured !== undefined) setEmbApiKeyConfigured(Boolean(data.api_key_configured));
+      .then((d) => {
+        if (d.provider) setEmbProvider(d.provider);
+        if (d.base_url !== undefined) setEmbBaseUrl(d.base_url);
+        if (d.model !== undefined) setEmbModel(d.model);
+        if (d.threshold !== undefined) setEmbThreshold(Number(d.threshold));
       })
       .catch(() => {});
+
+    apiGet("/settings/rbac")
+      .then((d) => {
+        if (d.users) {
+          setRbacUsersText(
+            Object.entries(d.users)
+              .map(([u, r]) => `${u}: ${r}`)
+              .join("\n")
+          );
+        }
+        if (d.block_self_approval !== undefined) setBlockSelfApproval(Boolean(d.block_self_approval));
+      })
+      .catch(() => {});
+
+    apiGet("/settings/bot").then((d) => setBotConfig(d)).catch(() => {});
+    apiGet("/settings/dita-ot").then((d) => setDitaOtConfig(d)).catch(() => {});
   }, []);
 
-  const handleProviderChange = (nextProvider) => {
-    setProvider(nextProvider);
-    const meta = PROVIDERS.find((p) => p.id === nextProvider);
-    if (meta) {
-      setBaseUrl(meta.defaultUrl);
-      setModel(meta.defaultModel);
-    }
+  const clearFeedback = () => {
     setStatusMsg("");
     setErrorMsg("");
   };
 
-  const handleSave = async (e) => {
+  const handleSaveLlm = async (e) => {
     e.preventDefault();
-    setSaving(true);
-    setStatusMsg("");
-    setErrorMsg("");
+    setBusy(true);
+    clearFeedback();
     try {
       await apiPostJson("/settings/llm", {
         provider,
@@ -89,113 +92,135 @@ export default function SettingsPage() {
       });
       setStatusMsg("LLM settings saved.");
     } catch (err) {
-      setErrorMsg(err.message || "Failed to save settings");
+      setErrorMsg(err.message || "Failed to save LLM settings");
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
-  const handleTestConnection = async () => {
-    setTesting(true);
-    setStatusMsg("");
-    setErrorMsg("");
+  const handleTestLlm = async () => {
+    setBusy(true);
+    clearFeedback();
     try {
-      const res = await apiPostJson("/settings/llm/test", {
-        provider,
-        base_url: baseUrl,
-        model,
-        api_key: apiKey,
-      });
-      if (res.ok) {
-        setStatusMsg(res.message || "Connection succeeded.");
-      } else {
-        setErrorMsg(res.message || "Connection failed.");
-      }
+      const res = await apiPostJson("/settings/llm/test", { provider, base_url: baseUrl, model, api_key: apiKey });
+      if (res.ok) setStatusMsg(res.message || "LLM connection succeeded.");
+      else setErrorMsg(res.message || "LLM connection failed.");
     } catch (err) {
       setErrorMsg(err.message || "Connection test failed");
     } finally {
-      setTesting(false);
+      setBusy(false);
     }
   };
 
-  const handleEmbProviderChange = (nextProvider) => {
-    setEmbProvider(nextProvider);
-    const meta = EMBEDDING_PROVIDERS.find((p) => p.id === nextProvider);
-    if (meta) {
-      setEmbBaseUrl(meta.defaultUrl);
-      setEmbModel(meta.defaultModel);
-    }
-    setEmbStatusMsg("");
-    setEmbErrorMsg("");
-  };
-
-  const handleEmbSave = async (e) => {
-    e.preventDefault();
-    setEmbSaving(true);
-    setEmbStatusMsg("");
-    setEmbErrorMsg("");
+  const handleReindexEmbeddings = async () => {
+    setBusy(true);
+    clearFeedback();
     try {
-      const res = await apiPostJson("/settings/embeddings", {
+      await apiPostJson("/settings/embeddings", {
         provider: embProvider,
         base_url: embBaseUrl,
         model: embModel,
         threshold: Number(embThreshold),
-        openai_api_key_env: embApiKeyEnv.trim() || "OPENAI_API_KEY",
       });
-      if (res?.settings?.api_key_configured !== undefined) {
-        setEmbApiKeyConfigured(Boolean(res.settings.api_key_configured));
-      }
-      setEmbStatusMsg("Embeddings settings saved to config/embeddings.yaml.");
+      const res = await apiPostJson("/embed/reindex", {});
+      setStatusMsg(res.message || `Re-indexed ${res.indexed ?? 0} topic embeddings.`);
     } catch (err) {
-      setEmbErrorMsg(err.message || "Failed to save embeddings settings");
+      setErrorMsg(err.message || "Re-index failed");
     } finally {
-      setEmbSaving(false);
+      setBusy(false);
     }
   };
 
-  const handleEmbTestConnection = async () => {
-    setEmbTesting(true);
-    setEmbStatusMsg("");
-    setEmbErrorMsg("");
+  const handleSaveRbac = async () => {
+    setBusy(true);
+    clearFeedback();
     try {
-      const res = await apiPostJson("/settings/embeddings/test", {
-        provider: embProvider,
-        base_url: embBaseUrl,
-        model: embModel,
-        threshold: Number(embThreshold),
-        openai_api_key_env: embApiKeyEnv.trim() || "OPENAI_API_KEY",
+      const users = {};
+      rbacUsersText.split(/\r?\n/).forEach((line) => {
+        const [u, r] = line.split(":");
+        if (u && r) users[u.trim()] = r.trim().toLowerCase();
       });
-      if (res.ok) {
-        setEmbStatusMsg(res.message || "Embeddings connection succeeded.");
-      } else {
-        setEmbErrorMsg(res.message || "Embeddings connection failed.");
-      }
+      await apiPostJson("/settings/rbac", { users, block_self_approval: blockSelfApproval });
+      setStatusMsg("RBAC rules saved to config/rbac.yaml.");
     } catch (err) {
-      setEmbErrorMsg(err.message || "Embeddings connection test failed");
+      setErrorMsg(err.message || "Failed to save RBAC rules");
     } finally {
-      setEmbTesting(false);
+      setBusy(false);
+    }
+  };
+
+  const handleSaveBot = async () => {
+    setBusy(true);
+    clearFeedback();
+    try {
+      await apiPostJson("/settings/bot", botConfig);
+      setStatusMsg("Bot non-secret settings saved.");
+    } catch (err) {
+      setErrorMsg(err.message || "Failed to save Bot settings");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestBuild = async () => {
+    setBusy(true);
+    clearFeedback();
+    try {
+      await apiPostJson("/settings/dita-ot", ditaOtConfig);
+      const res = await apiPostJson("/build", { rebuild_impacted: true, format: ditaOtConfig.default_format || "html5" });
+      setStatusMsg(res.message || `DITA-OT test build status: ${res.status || "ok"}`);
+    } catch (err) {
+      setErrorMsg(err.message || "DITA-OT test build failed");
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: 680, display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <h2 style={{ marginTop: 0, marginBottom: 6, fontSize: 18 }}>LLM Provider Settings</h2>
-        <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-          DocGraph follows <strong>LLM proposes, Graph validates, Human approves</strong>. Configure a
-          local OpenAI-compatible runtime (Ollama, LM Studio, vLLM), cloud provider, or deterministic rule-based mode.
-        </p>
+    <div className="max-w-3xl space-y-4">
+      <div className="dg-card flex flex-wrap gap-2">
+        {["LLM", "Embeddings", "RBAC", "Bot", "DITA-OT"].map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => {
+              setSubTab(t);
+              clearFeedback();
+            }}
+            className={subTab === t ? "dg-btn-primary" : "dg-btn"}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
 
-        <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 16 }}>
-          <div>
-            <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-              Provider
-            </label>
+      {statusMsg && (
+        <div className="px-3 py-2 rounded border border-status-active/40 bg-status-active-bg text-on-status-active-bg text-xs">
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">
+          {errorMsg}
+        </div>
+      )}
+
+      {subTab === "LLM" && (
+        <form onSubmit={handleSaveLlm} className="dg-card space-y-3">
+          <h2 className="text-sm font-semibold text-on-surface">LLM Configuration</h2>
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Provider</span>
             <select
-              className="select"
-              style={{ width: "100%" }}
               value={provider}
-              onChange={(e) => handleProviderChange(e.target.value)}
+              onChange={(e) => {
+                const p = PROVIDERS.find((x) => x.id === e.target.value);
+                setProvider(e.target.value);
+                if (p) {
+                  setBaseUrl(p.defaultUrl);
+                  setModel(p.defaultModel);
+                }
+              }}
+              className="dg-select w-full"
             >
               {PROVIDERS.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -203,218 +228,148 @@ export default function SettingsPage() {
                 </option>
               ))}
             </select>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Base URL</span>
+              <input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="dg-input font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Model</span>
+              <input type="text" value={model} onChange={(e) => setModel(e.target.value)} className="dg-input font-mono" />
+            </label>
           </div>
-
-          {provider !== "rule_based" && (
-            <>
-              <div>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                  Base URL
-                </label>
-                <input
-                  className="input mono"
-                  style={{ width: "100%" }}
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="http://localhost:11434/v1"
-                />
-              </div>
-
-              <div className="grid-2">
-                <div>
-                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                    Model Name
-                  </label>
-                  <input
-                    className="input mono"
-                    style={{ width: "100%" }}
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="llama3.1"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                    Temperature ({temperature})
-                  </label>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={temperature}
-                    onChange={(e) => setTemperature(Number(e.target.value))}
-                    style={{ width: "100%" }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                  API Key (optional for local providers)
-                </label>
-                <input
-                  type="password"
-                  className="input mono"
-                  style={{ width: "100%" }}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Leave blank for Ollama / LM Studio / vLLM"
-                />
-              </div>
-            </>
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Temperature: {temperature}
+            </span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={temperature}
+              onChange={(e) => setTemperature(Number(e.target.value))}
+              className="w-full"
+            />
+          </label>
+          {["openai", "anthropic", "gemini"].includes(provider) && (
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">API Key (optional runtime override)</span>
+              <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="dg-input font-mono" />
+            </label>
           )}
-
-          {statusMsg && <div className="alert alert-success" style={{ marginBottom: 0 }}>{statusMsg}</div>}
-          {errorMsg && <div className="alert alert-error" style={{ marginBottom: 0 }}>{errorMsg}</div>}
-
-          <div style={{ display: "flex", gap: 10 }}>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? "Saving..." : "Save Settings"}
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={handleTestLlm} disabled={busy} className="dg-btn">
+              Test Connection
             </button>
-            <button type="button" className="btn" disabled={testing} onClick={handleTestConnection}>
-              {testing ? "Testing..." : "Test Connection"}
+            <button type="submit" disabled={busy} className="dg-btn-primary">
+              Save LLM Config
             </button>
           </div>
         </form>
-      </div>
+      )}
 
-      <div className="card">
-        <h2 style={{ marginTop: 0, marginBottom: 6, fontSize: 18 }}>
-          Embeddings Provider Settings (V2)
-        </h2>
-        <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-          Configure local or OpenAI embeddings for semantic duplicate detection and topic placement
-          (persisted to <code className="mono">config/embeddings.yaml</code>). Falls back gracefully
-          to lexical similarity if offline.
-        </p>
-
-        <div
-          style={{
-            background: "#f1f5f9",
-            border: "1px solid #cbd5e1",
-            borderRadius: 8,
-            padding: "10px 12px",
-            fontSize: 12,
-            marginBottom: 14,
-          }}
-        >
-          <strong>Ollama Quick Setup:</strong> Pull the default V2 models before testing:
-          <div className="mono" style={{ marginTop: 6 }}>
-            ollama pull nomic-embed-text
+      {subTab === "Embeddings" && (
+        <div className="dg-card space-y-3">
+          <h2 className="text-sm font-semibold text-on-surface">Embeddings (V2)</h2>
+          <p className="text-xs text-on-surface-muted font-mono">
+            Local setup: ollama pull nomic-embed-text · ollama pull llama3.1:8b
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Provider</span>
+              <select value={embProvider} onChange={(e) => setEmbProvider(e.target.value)} className="dg-select w-full">
+                <option value="ollama">Ollama (nomic-embed-text)</option>
+                <option value="lm_studio">LM Studio</option>
+                <option value="openai">OpenAI (OPENAI_API_KEY env)</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Model</span>
+              <input type="text" value={embModel} onChange={(e) => setEmbModel(e.target.value)} className="dg-input font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Base URL</span>
+              <input type="text" value={embBaseUrl} onChange={(e) => setEmbBaseUrl(e.target.value)} className="dg-input font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Threshold</span>
+              <input type="number" step="0.01" min="0.5" max="0.99" value={embThreshold} onChange={(e) => setEmbThreshold(Number(e.target.value))} className="dg-input font-mono" />
+            </label>
           </div>
-          <div className="mono" style={{ marginTop: 2 }}>
-            ollama pull llama3.1:8b
+          <div className="flex gap-2">
+            <button type="button" onClick={handleReindexEmbeddings} disabled={busy} className="dg-btn-primary">
+              Re-index Embeddings
+            </button>
           </div>
         </div>
+      )}
 
-        <form onSubmit={handleEmbSave} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div>
-            <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-              Embeddings Provider
-            </label>
-            <select
-              className="select"
-              style={{ width: "100%" }}
-              value={embProvider}
-              onChange={(e) => handleEmbProviderChange(e.target.value)}
-            >
-              {EMBEDDING_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-              Base URL
-            </label>
+      {subTab === "RBAC" && (
+        <div className="dg-card space-y-3">
+          <h2 className="text-sm font-semibold text-on-surface">RBAC &amp; Approval Rules (V2)</h2>
+          <label className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
             <input
-              className="input mono"
-              style={{ width: "100%" }}
-              value={embBaseUrl}
-              onChange={(e) => setEmbBaseUrl(e.target.value)}
-              placeholder="http://localhost:11434"
+              type="checkbox"
+              checked={blockSelfApproval}
+              onChange={(e) => setBlockSelfApproval(e.target.checked)}
+              className="rounded border-outline text-primary"
             />
+            Block self-approval
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              User Role Assignments (config/rbac.yaml)
+            </span>
+            <textarea rows={4} value={rbacUsersText} onChange={(e) => setRbacUsersText(e.target.value)} className="dg-input font-mono" />
+          </label>
+          <button type="button" onClick={handleSaveRbac} disabled={busy} className="dg-btn-primary">
+            Save RBAC Config
+          </button>
+        </div>
+      )}
+
+      {subTab === "Bot" && (
+        <div className="dg-card space-y-3">
+          <h2 className="text-sm font-semibold text-on-surface">PR Bot (V2)</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Max PR Files</span>
+              <input type="number" value={botConfig.max_pr_files ?? 50} onChange={(e) => setBotConfig({ ...botConfig, max_pr_files: Number(e.target.value) })} className="dg-input font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Timeout (sec)</span>
+              <input type="number" value={botConfig.timeout_seconds ?? 120} onChange={(e) => setBotConfig({ ...botConfig, timeout_seconds: Number(e.target.value) })} className="dg-input font-mono" />
+            </label>
           </div>
+          <button type="button" onClick={handleSaveBot} disabled={busy} className="dg-btn-primary">
+            Save Bot Config
+          </button>
+        </div>
+      )}
 
-          <div className="grid-2">
-            <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                Embedding Model
-              </label>
-              <input
-                className="input mono"
-                style={{ width: "100%" }}
-                value={embModel}
-                onChange={(e) => setEmbModel(e.target.value)}
-                placeholder="nomic-embed-text"
-              />
-            </div>
-            <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                Similarity Threshold ({embThreshold})
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="1"
-                step="0.05"
-                className="input mono"
-                style={{ width: "100%" }}
-                value={embThreshold}
-                onChange={(e) => setEmbThreshold(Number(e.target.value))}
-              />
-            </div>
+      {subTab === "DITA-OT" && (
+        <div className="dg-card space-y-3">
+          <h2 className="text-sm font-semibold text-on-surface">DITA-OT Publishing Bridge (V2)</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">DITA-OT Home</span>
+              <input type="text" value={ditaOtConfig.dita_ot_path || ""} onChange={(e) => setDitaOtConfig({ ...ditaOtConfig, dita_ot_path: e.target.value })} className="dg-input font-mono" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Default Format</span>
+              <select value={ditaOtConfig.default_format || "html5"} onChange={(e) => setDitaOtConfig({ ...ditaOtConfig, default_format: e.target.value })} className="dg-select w-full">
+                <option value="html5">html5</option>
+                <option value="pdf">pdf</option>
+              </select>
+            </label>
           </div>
-
-          {embProvider === "openai" && (
-            <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 5 }}>
-                API Key Environment Variable
-              </label>
-              <input
-                className="input mono"
-                style={{ width: "100%" }}
-                value={embApiKeyEnv}
-                onChange={(e) => setEmbApiKeyEnv(e.target.value)}
-                placeholder="OPENAI_API_KEY"
-              />
-              <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
-                Secrets are read strictly from environment variables (never stored in YAML or returned by the API).{" "}
-                Status: <strong>{embApiKeyConfigured ? "Detected in environment" : "Not set in environment"}</strong>.
-              </p>
-            </div>
-          )}
-
-          {embStatusMsg && (
-            <div className="alert alert-success" style={{ marginBottom: 0 }}>
-              {embStatusMsg}
-            </div>
-          )}
-          {embErrorMsg && (
-            <div className="alert alert-error" style={{ marginBottom: 0 }}>
-              {embErrorMsg}
-            </div>
-          )}
-
-          <div style={{ display: "flex", gap: 10 }}>
-            <button type="submit" className="btn btn-primary" disabled={embSaving}>
-              {embSaving ? "Saving..." : "Save"}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={embTesting}
-              onClick={handleEmbTestConnection}
-            >
-              {embTesting ? "Testing..." : "Test Connection"}
-            </button>
-          </div>
-        </form>
-      </div>
+          <button type="button" onClick={handleTestBuild} disabled={busy} className="dg-btn-primary">
+            Test Build
+          </button>
+        </div>
+      )}
     </div>
   );
 }

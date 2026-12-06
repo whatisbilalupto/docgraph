@@ -1,44 +1,41 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { apiGet, apiPostJson, apiUploadFile } from "../api.js";
 
-export default function PlacementPage() {
-  const [topicPath, setTopicPath] = useState("");
-  const [mode, setMode] = useState("semantic");
+export default function PlacementPage({ initialTopicPath = "" }) {
+  const [topicPath, setTopicPath] = useState(initialTopicPath);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [productFilter, setProductFilter] = useState("NimbusX");
+  const [versionFilter, setVersionFilter] = useState("3.0");
+  const [audienceFilter, setAudienceFilter] = useState("Admin");
+  const [mode, setMode] = useState("semantic");
+
   const [proposal, setProposal] = useState(null);
   const [insertResult, setInsertResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const analyzeExistingTopic = async (pathStr, targetMode = mode) => {
-    if (!pathStr.trim()) return;
+  useEffect(() => {
+    if (initialTopicPath) setTopicPath(initialTopicPath);
+  }, [initialTopicPath]);
+
+  const handleAnalyzePath = async (e) => {
+    e.preventDefault();
+    if (!topicPath.trim()) return;
     setLoading(true);
     setError("");
     setNotice("");
     setInsertResult(null);
     try {
       const data = await apiGet("/placement", {
-        new_topic: pathStr.trim(),
-        mode: targetMode,
+        new_topic: topicPath.trim(),
+        mode,
       });
       setProposal(data);
     } catch (err) {
       setError(err.message || "Failed to analyze topic placement");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleAnalyzePath = async (e) => {
-    e.preventDefault();
-    await analyzeExistingTopic(topicPath, mode);
-  };
-
-  const handleModeChange = async (nextMode) => {
-    setMode(nextMode);
-    if (topicPath.trim() && proposal) {
-      await analyzeExistingTopic(topicPath, nextMode);
     }
   };
 
@@ -54,7 +51,7 @@ export default function PlacementPage() {
       const data = await apiUploadFile(`/placement/upload?mode=${encodeURIComponent(mode)}`, file);
       setProposal(data);
       if (data.new_topic_path) setTopicPath(data.new_topic_path);
-      setNotice(`Uploaded '${file.name}' and analyzed placement.`);
+      setNotice(`Uploaded '${file.name}' and computed ${mode} placement suggestions.`);
     } catch (err) {
       setError(err.message || "Failed to upload topic");
     } finally {
@@ -83,246 +80,194 @@ export default function PlacementPage() {
     }
   };
 
+  const suggestions = proposal?.suggestions || [];
+  const duplicates = proposal?.duplicate_matches || proposal?.duplicates || [];
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div className="card">
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 10,
-            marginBottom: 12,
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: 16 }}>
-            New Topic Placement &amp; Duplicate Check
-          </h2>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }} role="group" aria-label="Placement scoring mode">
-            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Mode:</span>
-            <button
-              type="button"
-              className={`btn ${mode === "semantic" ? "btn-primary" : ""}`}
-              disabled={loading}
-              onClick={() => handleModeChange("semantic")}
-            >
-              Semantic
-            </button>
-            <button
-              type="button"
-              className={`btn ${mode === "lexical" ? "btn-primary" : ""}`}
-              disabled={loading}
-              onClick={() => handleModeChange("lexical")}
-            >
-              Lexical
-            </button>
+    <div className="space-y-4">
+      {error && (
+        <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="px-3 py-2 rounded border border-status-active/40 bg-status-active-bg text-on-status-active-bg text-xs">
+          {notice}
+        </div>
+      )}
+
+      {/* Upload & Metadata Form */}
+      <div className="dg-card space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-on-surface">
+              New Topic Placement &amp; Duplicate Check
+            </h2>
+            <p className="text-xs text-on-surface-muted mt-0.5">
+              Compare lexical and semantic similarity (0.5 + 0.5) before inserting into compatible DITA maps.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select value={mode} onChange={(e) => setMode(e.target.value)} className="dg-select">
+              <option value="semantic">Semantic + Lexical (V2)</option>
+              <option value="lexical">Lexical Only (V1)</option>
+            </select>
           </div>
         </div>
-        <div className="grid-2">
-          <div>
-            <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              Upload a .dita topic file
+
+        <form onSubmit={handleAnalyzePath} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-3">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Upload .dita Topic
+            </span>
+            <label className="dg-btn w-full cursor-pointer">
+              <span className="material-symbols-outlined text-[15px]">upload_file</span>
+              {selectedFile ? selectedFile.name : "Choose File"}
+              <input type="file" accept=".dita,.xml" onChange={handleUploadFile} className="hidden" />
             </label>
-            <input
-              type="file"
-              accept=".dita,.xml"
-              onChange={handleUploadFile}
-              className="input"
-              style={{ width: "100%" }}
-            />
-            {selectedFile && (
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                Selected: {selectedFile.name}
-              </div>
-            )}
           </div>
 
-          <form onSubmit={handleAnalyzePath}>
-            <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              Or enter an existing topic path in the repo
-            </label>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                placeholder="e.g. orphans/orphan-topic-01.dita"
-                value={topicPath}
-                onChange={(e) => setTopicPath(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary" disabled={loading}>
-                {loading ? "Analyzing..." : "Suggest Placement"}
-              </button>
-            </div>
-          </form>
-        </div>
+          <label className="md:col-span-4 block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+              Existing Topic Path
+            </span>
+            <input
+              type="text"
+              value={topicPath}
+              onChange={(e) => setTopicPath(e.target.value)}
+              placeholder="install-guide/new-k8s-topic.dita"
+              className="dg-input font-mono"
+            />
+          </label>
+
+          <label className="md:col-span-1 block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Product</span>
+            <input
+              type="text"
+              value={productFilter}
+              onChange={(e) => setProductFilter(e.target.value)}
+              className="dg-input"
+            />
+          </label>
+
+          <label className="md:col-span-1 block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Version</span>
+            <input
+              type="text"
+              value={versionFilter}
+              onChange={(e) => setVersionFilter(e.target.value)}
+              className="dg-input font-mono"
+            />
+          </label>
+
+          <label className="md:col-span-1 block">
+            <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Audience</span>
+            <input
+              type="text"
+              value={audienceFilter}
+              onChange={(e) => setAudienceFilter(e.target.value)}
+              className="dg-input"
+            />
+          </label>
+
+          <div className="md:col-span-2">
+            <button type="submit" disabled={loading || !topicPath.trim()} className="dg-btn-primary w-full">
+              {loading ? "Analyzing..." : "Suggest Placement"}
+            </button>
+          </div>
+        </form>
       </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
-
+      {/* Placement Results & Mini Graph Preview */}
       {proposal && (
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 15 }}>
-                Placement Proposal for <span className="mono">{proposal.new_topic_path}</span>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="lg:col-span-2 dg-card p-0 overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-outline bg-surface-container flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-on-surface">
+                Mini Graph Preview &amp; Map Suggestions ({suggestions.length})
               </h3>
-              <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                Product: <strong>{proposal.product || "—"}</strong> • Version:{" "}
-                <strong>{proposal.version || "—"}</strong> • Audience:{" "}
-                <strong>{proposal.audience || "—"}</strong>
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {proposal.mode && (
-                <span className="badge badge-grey">{proposal.mode}</span>
-              )}
-              <span className={`badge ${proposal.blocked ? "badge-red" : "badge-green"}`}>
-                {proposal.status}
+              <span className="text-[11px] font-mono text-on-surface-subtle">
+                {proposal.new_topic_path}
               </span>
             </div>
-          </div>
-
-          {proposal.fallback_used && (
-            <div className="alert alert-info">
-              Embeddings unavailable — fell back to lexical placement scores.
-            </div>
-          )}
-
-          {proposal.message && <div className="alert alert-info">{proposal.message}</div>}
-
-          {(proposal.duplicate_matches || []).length > 0 && (
-            <div>
-              <h4 style={{ margin: "0 0 8px", color: "#dc2626", fontSize: 14 }}>
-                Near-Duplicate Matches ({proposal.duplicate_matches.length})
-              </h4>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Existing File</th>
-                      <th>Title</th>
-                      <th>Similarity</th>
-                      <th>Suggested Reuse</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {proposal.duplicate_matches.map((dup) => (
-                      <tr key={dup.node_key}>
-                        <td className="mono">{dup.file_path}</td>
-                        <td>{dup.title || "—"}</td>
-                        <td>{Math.round((dup.similarity || 0) * 100)}%</td>
-                        <td className="mono">{dup.suggested_conref || dup.suggested_xref || "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          <div>
-            <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>
-              Suggested Maps ({(proposal.suggestions || []).length})
-            </h4>
-            {(proposal.suggestions || []).length === 0 ? (
-              <p className="muted" style={{ fontSize: 13 }}>No map placement suggestions returned.</p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {proposal.suggestions.map((s, idx) => {
-                  const pct = Math.min(100, Math.max(0, Math.round((s.confidence || 0) * 100)));
-                  return (
-                    <div
-                      key={`${s.map_file_path}-${idx}`}
-                      style={{
-                        border: "1px solid #e2e8f0",
-                        borderRadius: 8,
-                        padding: 14,
-                        background: "#f8fafc",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: 14 }}>
-                            {s.map_title || s.map_file_path}
-                          </div>
-                          <div className="mono muted">{s.map_file_path}</div>
-                        </div>
+            <table className="dg-table">
+              <thead>
+                <tr>
+                  <th>Target Map</th>
+                  <th>Insert After</th>
+                  <th>Scores (Sem / Lex / Total)</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {suggestions.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="text-center text-on-surface-subtle">
+                      No compatible maps matched for this topic.
+                    </td>
+                  </tr>
+                ) : (
+                  suggestions.map((s, idx) => (
+                    <tr key={idx}>
+                      <td className="font-mono font-semibold text-on-surface">{s.map_file_path}</td>
+                      <td className="font-mono text-on-surface-muted">{s.insert_after_file || "end of map"}</td>
+                      <td className="font-mono text-[11px] tabular-nums">
+                        <span className="dg-badge bg-primary-container text-on-primary-container mr-1">
+                          comb {Number(s.combined_score ?? s.score ?? 0).toFixed(2)}
+                        </span>
+                        <span className="text-on-surface-subtle">
+                          sem {Number(s.semantic_score ?? 0).toFixed(2)} · lex{" "}
+                          {Number(s.lexical_score ?? s.score ?? 0).toFixed(2)}
+                        </span>
+                      </td>
+                      <td>
                         <button
                           type="button"
-                          className="btn btn-success"
-                          disabled={loading || proposal.blocked}
                           onClick={() => handleInsertIntoMap(s)}
+                          disabled={loading || proposal.blocked}
+                          className="dg-btn-primary px-2.5 py-1"
                         >
                           Insert into Map
                         </button>
-                      </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
 
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10, fontSize: 13 }}>
-                        <div>
-                          <span className="muted">Chapter:</span>{" "}
-                          <strong>{s.chapter_title || "Root / Top-level"}</strong>
-                        </div>
-                        <div>
-                          <span className="muted">Insert After:</span>{" "}
-                          <strong className="mono">
-                            {s.insert_after_file || s.insert_after_title || "End of map"}
-                          </strong>
-                        </div>
-                      </div>
-
-                      {/* Confidence & Score Breakdown */}
-                      {(s.lexical_score !== undefined || s.semantic_score !== undefined) && (
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
-                          <span className="badge badge-grey">
-                            Lexical: {Math.round((s.lexical_score || 0) * 100)}%
-                          </span>
-                          <span className="badge badge-grey">
-                            Semantic: {Math.round((s.semantic_score || 0) * 100)}%
-                          </span>
-                          <span className="badge badge-green">
-                            Combined: {Math.round(((s.combined_score ?? s.confidence) || 0) * 100)}%
-                          </span>
-                        </div>
-                      )}
-
-                      <div style={{ marginTop: 10 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4 }}>
-                          <span className="muted">
-                            {s.combined_score !== undefined ? "Combined Confidence" : "Confidence"}
-                          </span>
-                          <strong>{pct}%</strong>
-                        </div>
-                        <div style={{ height: 8, background: "#e2e8f0", borderRadius: 999, overflow: "hidden" }}>
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              height: "100%",
-                              background: pct >= 70 ? "#22c55e" : pct >= 40 ? "#eab308" : "#94a3b8",
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      {s.reason && (
-                        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-                          {s.reason}
-                        </div>
-                      )}
+          <div className="dg-card space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-on-surface-muted">
+              Duplicate Guard
+            </h3>
+            {proposal.blocked ? (
+              <div className="p-2.5 rounded bg-status-deprecated-bg border border-status-deprecated/40 text-on-status-deprecated-bg text-xs">
+                Placement blocked: similarity exceeds 0.85 threshold. Merge or update the existing topic instead.
+              </div>
+            ) : (
+              <div className="p-2.5 rounded bg-status-active-bg border border-status-active/40 text-on-status-active-bg text-xs">
+                Safe to place: no blocking duplicate detected.
+              </div>
+            )}
+            {duplicates.length > 0 && (
+              <div className="space-y-1.5">
+                {duplicates.map((d, i) => (
+                  <div key={i} className="p-2 rounded bg-surface-container border border-outline text-xs font-mono">
+                    <div className="font-semibold">{d.file_path || d.topic_id}</div>
+                    <div className="text-on-surface-subtle">
+                      similarity: {Number(d.similarity || 0).toFixed(2)}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
+              </div>
+            )}
+            {insertResult && (
+              <div className="p-2.5 rounded bg-surface-container border border-outline text-xs font-mono">
+                {insertResult.message || JSON.stringify(insertResult)}
               </div>
             )}
           </div>
-
-          {insertResult && (
-            <div className="alert alert-success">
-              Inserted <span className="mono">{insertResult.topic_file_path}</span> into{" "}
-              <span className="mono">{insertResult.map_file_path}</span>.
-            </div>
-          )}
         </div>
       )}
     </div>

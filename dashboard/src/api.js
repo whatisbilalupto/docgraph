@@ -40,6 +40,15 @@ export async function apiPostJson(path, body = {}) {
   return handleResponse(resp);
 }
 
+export async function apiPutJson(path, body = {}) {
+  const resp = await fetch(`${API_BASE}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return handleResponse(resp);
+}
+
 export async function apiUploadFile(path, file) {
   const formData = new FormData();
   formData.append("file", file);

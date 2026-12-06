@@ -50,6 +50,8 @@ class BotImpactSummary(BaseModel):
     broken_link_details: list[dict[str, Any]] = Field(default_factory=list)
     deprecated_details: list[dict[str, Any]] = Field(default_factory=list)
     parse_errors: list[dict[str, Any]] = Field(default_factory=list)
+    build_summary: str = ""
+    build_reports: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class BotRunRecord(BaseModel):

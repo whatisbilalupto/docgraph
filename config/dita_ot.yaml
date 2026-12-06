@@ -1,0 +1,10 @@
+# DocGraph DITA-OT Publishing Bridge Configuration
+dita_ot_path_env: DITA_OT_HOME
+dita_ot_path: ${DITA_OT_HOME}
+default_format: html5
+formats:
+  - html5
+optional_formats:
+  - pdf
+timeout_seconds: 300
+max_parallel_builds: 2

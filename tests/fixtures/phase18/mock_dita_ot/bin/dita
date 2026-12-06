@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PY="${MOCK_DITA_PYTHON:-python3}"
+exec "$PY" "$SCRIPT_DIR/mock_dita.py" "$@"

@@ -32,6 +32,13 @@ from docgraph.mcp import find_orphans as mcp_find_orphans
 from docgraph.mcp import get_topic_graph
 from docgraph.placement import compute_text_similarity, insert_topicref, suggest_placement
 from docgraph.placement.models import ApprovalRequiredError
+from docgraph.publish import (
+    BuildReportStore,
+    build_impacted_maps,
+    format_build_summary,
+    load_dita_ot_config,
+    run_dita_ot_build,
+)
 from docgraph.refactor import (
     InvalidSplitPlanError,
     MergeBlockedError,
@@ -960,6 +967,193 @@ def create_app(
                 },
             )
         return JSONResponse(status_code=200, content=result_dict)
+
+    @app.post("/api/build")
+    async def post_build(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        cfg = load_dita_ot_config(repo_path=resolved_repo)
+        raw_fmt = payload.get("format") or cfg.default_format or "html5"
+        fmt = str(raw_fmt).strip().lower()
+        if fmt not in cfg.allowed_formats():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported output format '{fmt}'. Allowed: {cfg.allowed_formats()}",
+            )
+
+        raw_mock = payload.get("mock")
+        mock_flag: bool | None = bool(raw_mock) if raw_mock is not None else None
+        raw_timeout = payload.get("timeout_seconds")
+        timeout_val: float | None = None
+        if raw_timeout is not None:
+            try:
+                timeout_val = float(raw_timeout)
+                if timeout_val <= 0:
+                    raise ValueError("timeout_seconds must be > 0")
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid timeout_seconds: {exc}") from exc
+
+        map_arg = payload.get("map")
+        changed_files_arg = payload.get("changed_files")
+        rebuild_impacted = bool(payload.get("rebuild_impacted", False))
+
+        if map_arg is not None and str(map_arg).strip():
+            map_str = str(map_arg).strip()
+            candidate = Path(map_str)
+            full_map = candidate if candidate.is_absolute() else (resolved_repo / candidate)
+            if not full_map.exists() or not full_map.is_file():
+                raise HTTPException(status_code=404, detail=f"DITA map not found: '{map_str}'")
+            report = run_dita_ot_build(
+                map_str,
+                repo_path=resolved_repo,
+                output_format=fmt,
+                timeout_seconds=timeout_val,
+                config=cfg,
+                mock=mock_flag,
+                db_path=resolved_db,
+                persist=True,
+            )
+            data = report.to_dict()
+            data["builds"] = [report.to_dict()]
+            data["impacted_maps"] = [report.map]
+            data["summary"] = format_build_summary([report], output_format=fmt)
+            return JSONResponse(status_code=200, content=data)
+
+        if changed_files_arg is not None:
+            if not isinstance(changed_files_arg, list) or not [
+                str(f).strip() for f in changed_files_arg if str(f).strip()
+            ]:
+                raise HTTPException(
+                    status_code=400,
+                    detail="'changed_files' must be a non-empty list of file paths.",
+                )
+            clean_files = [str(f).strip() for f in changed_files_arg if str(f).strip()]
+            batch = build_impacted_maps(
+                clean_files,
+                resolved_db,
+                repo_path=resolved_repo,
+                output_format=fmt,
+                timeout_seconds=timeout_val,
+                config=cfg,
+                mock=mock_flag,
+                persist=True,
+            )
+        elif rebuild_impacted:
+            from docgraph.bot.webhook import BotRunStore
+
+            target_files: list[str] = []
+            recent_runs = BotRunStore(resolved_db).list_runs(limit=1)
+            if recent_runs and recent_runs[0].changed_files:
+                target_files = list(recent_runs[0].changed_files)
+            else:
+                store = _get_store()
+                try:
+                    target_files = sorted(
+                        {
+                            str(m["file_path"])
+                            for m in store.get_maps()
+                            if m.get("file_path")
+                        }
+                    )
+                finally:
+                    store.close()
+            if not target_files:
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "build_id": "",
+                        "map": "",
+                        "format": fmt,
+                        "status": "skipped",
+                        "warnings": [],
+                        "warning_details": [],
+                        "errors": [],
+                        "broken_links": [],
+                        "missing_keys": [],
+                        "duration": 0.0,
+                        "message": "No impacted DITA maps found to build.",
+                        "builds": [],
+                        "impacted_maps": [],
+                        "summary": format_build_summary([], output_format=fmt),
+                    },
+                )
+            batch = build_impacted_maps(
+                target_files,
+                resolved_db,
+                repo_path=resolved_repo,
+                output_format=fmt,
+                timeout_seconds=timeout_val,
+                config=cfg,
+                mock=mock_flag,
+                persist=True,
+            )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Request body must include 'map' or 'changed_files'.",
+            )
+
+        builds_dicts = [b.to_dict() for b in batch.builds]
+        all_warnings = [w for b in batch.builds for w in b.warnings]
+        all_warning_details = [wd for b in batch.builds for wd in b.warning_details]
+        all_errors = [e for b in batch.builds for e in b.errors]
+        all_broken = [bl for b in batch.builds for bl in b.broken_links]
+        all_missing_keys = [mk for b in batch.builds for mk in b.missing_keys]
+        primary = batch.builds[0] if batch.builds else None
+        return JSONResponse(
+            status_code=200,
+            content={
+                "build_id": primary.build_id if primary else "",
+                "map": primary.map if primary else "",
+                "format": batch.format,
+                "status": batch.status,
+                "warnings": all_warnings,
+                "warning_details": all_warning_details,
+                "errors": all_errors,
+                "broken_links": all_broken,
+                "missing_keys": all_missing_keys,
+                "duration": batch.duration,
+                "message": (
+                    primary.message
+                    if len(batch.builds) == 1 and primary is not None
+                    else batch.summary
+                ),
+                "output_dir": primary.output_dir if primary else "",
+                "created_at": primary.created_at if primary else "",
+                "builds": builds_dicts,
+                "impacted_maps": batch.impacted_maps,
+                "summary": batch.summary,
+            },
+        )
+
+    @app.get("/api/build/{build_id}")
+    def get_build(build_id: str) -> dict[str, Any]:
+        report = BuildReportStore(resolved_db).get_report(build_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail=f"Build '{build_id}' not found.")
+        return report.to_dict()
+
+    @app.get("/api/builds")
+    def list_builds(
+        limit: int = Query(default=50, ge=1, le=500),
+        map: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        reports = BuildReportStore(resolved_db).list_reports(
+            limit=limit,
+            map_path=map or None,
+            status=status or None,
+        )
+        return {
+            "builds": [r.to_dict() for r in reports],
+            "total": len(reports),
+        }
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

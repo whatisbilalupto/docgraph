@@ -1,0 +1,7 @@
+provider: ollama
+model: nomic-embed-text
+base_url: http://localhost:11434
+threshold: 0.85
+timeout: 10
+max_chunk_tokens: 2000
+openai_api_key_env: OPENAI_API_KEY

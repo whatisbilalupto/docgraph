@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import GraphExplorer from "./pages/GraphExplorer.jsx";
 import ChangesPage from "./pages/ChangesPage.jsx";
 import PlacementPage from "./pages/PlacementPage.jsx";
+import DuplicatesPage from "./pages/DuplicatesPage.jsx";
 import RefactorPage from "./pages/RefactorPage.jsx";
 import HealthPage from "./pages/HealthPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
@@ -13,6 +14,7 @@ const NAV_ITEMS = [
   { id: "GraphExplorer", label: "Graph Explorer" },
   { id: "ChangesPage", label: "Changes" },
   { id: "PlacementPage", label: "Placement" },
+  { id: "DuplicatesPage", label: "Duplicates" },
   { id: "RefactorPage", label: "Refactor" },
   { id: "BotPage", label: "PR Bot" },
   { id: "HealthPage", label: "Health" },
@@ -27,10 +29,16 @@ export default function App() {
       : "";
   const [activePage, setActivePage] = useState(initialPr ? "BotPage" : "GraphExplorer");
   const [focusedTopicId, setFocusedTopicId] = useState("");
+  const [mergeDraft, setMergeDraft] = useState(null);
 
   const handleOpenTopicInGraph = (topicPath) => {
     setFocusedTopicId(topicPath || "");
     setActivePage("GraphExplorer");
+  };
+
+  const handleSuggestMerge = (plan) => {
+    setMergeDraft(plan || null);
+    setActivePage("RefactorPage");
   };
 
   return (
@@ -59,7 +67,18 @@ export default function App() {
           {activePage === "GraphExplorer" && <GraphExplorer initialTopicId={focusedTopicId} />}
           {activePage === "ChangesPage" && <ChangesPage onOpenTopic={handleOpenTopicInGraph} />}
           {activePage === "PlacementPage" && <PlacementPage />}
-          {activePage === "RefactorPage" && <RefactorPage onOpenTopic={handleOpenTopicInGraph} />}
+          {activePage === "DuplicatesPage" && (
+            <DuplicatesPage
+              onOpenTopic={handleOpenTopicInGraph}
+              onSuggestMerge={handleSuggestMerge}
+            />
+          )}
+          {activePage === "RefactorPage" && (
+            <RefactorPage
+              onOpenTopic={handleOpenTopicInGraph}
+              initialMergePlan={mergeDraft}
+            />
+          )}
           {activePage === "BotPage" && <BotPage initialPrNumber={initialPr} />}
           {activePage === "HealthPage" && (
             <HealthPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />

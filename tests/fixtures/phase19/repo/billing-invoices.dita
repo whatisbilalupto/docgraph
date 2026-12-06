@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">
+<topic id="billing-invoices" product="NimbusX" status="published">
+  <title>Monthly Billing and Invoice Exports</title>
+  <shortdesc>Export itemized monthly statements, tax receipts, and ledger CSV reports for finance teams.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="admin"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <body>
+    <p id="invoice-csv">Download monthly billing summaries and reconcile invoice totals with corporate accounting software.</p>
+    <p id="tax-receipt">Archive quarterly financial statements for external audit compliance.</p>
+  </body>
+</topic>

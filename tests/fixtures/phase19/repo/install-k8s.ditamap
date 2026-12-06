@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="install-k8s-map">
+  <title>Container Provisioning Guide</title>
+  <topicmeta>
+    <prodinfo>
+      <prodname>NimbusX</prodname>
+      <vrmlist>
+        <vrm version="3.0"/>
+      </vrmlist>
+    </prodinfo>
+    <audience type="admin"/>
+  </topicmeta>
+  <topicref href="install-k8s.dita"/>
+</map>

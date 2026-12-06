@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE map PUBLIC "-//OASIS//DTD DITA Map//EN" "map.dtd">
+<map id="operations-map">
+  <title>Finance and Operations Guide</title>
+  <topicmeta>
+    <prodinfo>
+      <prodname>NimbusX</prodname>
+      <vrmlist>
+        <vrm version="3.0"/>
+      </vrmlist>
+    </prodinfo>
+    <audience type="admin"/>
+  </topicmeta>
+  <topicref href="billing-invoices.dita"/>
+</map>

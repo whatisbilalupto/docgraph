@@ -31,6 +31,11 @@ from docgraph.refactor import (
     merge_topics,
     split_topic,
 )
+from docgraph.semantic import (
+    find_semantic_duplicates,
+    load_embeddings_config,
+    reindex_embeddings,
+)
 from docgraph.validator import ConcurrentEditError, validate_repo
 
 app = typer.Typer(
@@ -1046,6 +1051,154 @@ def merge(
         typer.echo(
             f"PR batch {pr.part}/{pr.total_parts}: {pr.branch_name} <- {pr.base_branch} "
             f"[{len(pr.files)} files]{sha_info}"
+        )
+
+
+@app.command()
+def embed(
+    reindex: bool = typer.Option(
+        False,
+        "--reindex",
+        help="Re-index semantic embeddings for all topics in the graph database.",
+    ),
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        help="Optional path to embeddings.yaml configuration.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print embedding indexing result as JSON to stdout.",
+    ),
+) -> None:
+    """Compute or inspect semantic topic embeddings stored in SQLite."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    db_path = _resolve_db_path(repo, db)
+    if not db_path.exists():
+        typer.echo(f"Error: Graph database not found at '{db_path}'. Run 'docgraph index' first.")
+        raise typer.Exit(code=1)
+
+    if reindex:
+        result = reindex_embeddings(db_path, repo_path=repo, config=config)
+        if json_output:
+            typer.echo(result.to_json())
+            return
+        typer.echo(
+            f"Embeddings ({result.provider}/{result.model}): indexed={result.indexed} "
+            f"skipped={result.skipped} total={result.total} "
+            f"fallback_used={result.fallback_used} in {result.duration_ms:.2f}ms"
+        )
+        if result.message:
+            typer.echo(result.message)
+        return
+
+    cfg = load_embeddings_config(config)
+    with GraphStore(db_path) as store:
+        topics_count = len(store.get_topics())
+        row = store._conn.execute("SELECT COUNT(*) FROM topic_embeddings").fetchone()
+        emb_count = int(row[0]) if row is not None else 0
+
+    payload = {
+        "indexed": emb_count,
+        "total": topics_count,
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "threshold": cfg.threshold,
+        "base_url": cfg.base_url,
+    }
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    typer.echo(
+        f"Embeddings status: stored={emb_count}/{topics_count} "
+        f"(provider={cfg.provider}, model={cfg.model}, threshold={cfg.threshold:.2f}). "
+        "Pass --reindex to compute embeddings."
+    )
+
+
+@app.command()
+def duplicates(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    threshold: Optional[float] = typer.Option(
+        None,
+        "--threshold",
+        help="Similarity threshold (0.0..1.0) for flagging duplicates.",
+    ),
+    semantic: bool = typer.Option(
+        True,
+        "--semantic/--lexical",
+        help="Use semantic embedding similarity (falls back to lexical if unavailable).",
+    ),
+    config: Optional[Path] = typer.Option(
+        None,
+        "--config",
+        help="Optional path to embeddings.yaml configuration.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print duplicate detection results as JSON to stdout.",
+    ),
+) -> None:
+    """Find near-duplicate topics using semantic embeddings or lexical similarity."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    db_path = _resolve_db_path(repo, db)
+    if not db_path.exists():
+        typer.echo(f"Error: Graph database not found at '{db_path}'. Run 'docgraph index' first.")
+        raise typer.Exit(code=1)
+
+    mode = "semantic" if semantic else "lexical"
+    result = find_semantic_duplicates(
+        db_path,
+        threshold=threshold,
+        repo_path=repo,
+        config=config,
+        mode=mode,
+    )
+
+    if json_output:
+        typer.echo(result.to_json())
+        return
+
+    typer.echo(
+        f"Duplicates ({result.mode}, threshold={result.threshold:.2f}, "
+        f"fallback_used={result.fallback_used}): {result.count}"
+    )
+    if result.message:
+        typer.echo(result.message)
+    for pair in result.duplicates:
+        sem_str = f"{pair.semantic_score:.2f}" if pair.semantic_score is not None else "n/a"
+        typer.echo(
+            f"  - {pair.title_a!r} ({pair.file_path_a}) <-> {pair.title_b!r} ({pair.file_path_b}) "
+            f"[semantic={sem_str}, lexical={pair.lexical_score:.2f}]"
         )
 
 

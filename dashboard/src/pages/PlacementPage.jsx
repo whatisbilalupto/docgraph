@@ -3,6 +3,7 @@ import { apiGet, apiPostJson, apiUploadFile } from "../api.js";
 
 export default function PlacementPage() {
   const [topicPath, setTopicPath] = useState("");
+  const [mode, setMode] = useState("semantic");
   const [selectedFile, setSelectedFile] = useState(null);
   const [proposal, setProposal] = useState(null);
   const [insertResult, setInsertResult] = useState(null);
@@ -10,20 +11,34 @@ export default function PlacementPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const handleAnalyzePath = async (e) => {
-    e.preventDefault();
-    if (!topicPath.trim()) return;
+  const analyzeExistingTopic = async (pathStr, targetMode = mode) => {
+    if (!pathStr.trim()) return;
     setLoading(true);
     setError("");
     setNotice("");
     setInsertResult(null);
     try {
-      const data = await apiGet("/placement", { new_topic: topicPath.trim() });
+      const data = await apiGet("/placement", {
+        new_topic: pathStr.trim(),
+        mode: targetMode,
+      });
       setProposal(data);
     } catch (err) {
       setError(err.message || "Failed to analyze topic placement");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAnalyzePath = async (e) => {
+    e.preventDefault();
+    await analyzeExistingTopic(topicPath, mode);
+  };
+
+  const handleModeChange = async (nextMode) => {
+    setMode(nextMode);
+    if (topicPath.trim() && proposal) {
+      await analyzeExistingTopic(topicPath, nextMode);
     }
   };
 
@@ -36,7 +51,7 @@ export default function PlacementPage() {
     setNotice("");
     setInsertResult(null);
     try {
-      const data = await apiUploadFile("/placement/upload", file);
+      const data = await apiUploadFile(`/placement/upload?mode=${encodeURIComponent(mode)}`, file);
       setProposal(data);
       if (data.new_topic_path) setTopicPath(data.new_topic_path);
       setNotice(`Uploaded '${file.name}' and analyzed placement.`);
@@ -71,9 +86,39 @@ export default function PlacementPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card">
-        <h2 style={{ marginTop: 0, marginBottom: 12, fontSize: 16 }}>
-          New Topic Placement &amp; Duplicate Check
-        </h2>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: 16 }}>
+            New Topic Placement &amp; Duplicate Check
+          </h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }} role="group" aria-label="Placement scoring mode">
+            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Mode:</span>
+            <button
+              type="button"
+              className={`btn ${mode === "semantic" ? "btn-primary" : ""}`}
+              disabled={loading}
+              onClick={() => handleModeChange("semantic")}
+            >
+              Semantic
+            </button>
+            <button
+              type="button"
+              className={`btn ${mode === "lexical" ? "btn-primary" : ""}`}
+              disabled={loading}
+              onClick={() => handleModeChange("lexical")}
+            >
+              Lexical
+            </button>
+          </div>
+        </div>
         <div className="grid-2">
           <div>
             <label style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
@@ -129,10 +174,21 @@ export default function PlacementPage() {
                 <strong>{proposal.audience || "—"}</strong>
               </div>
             </div>
-            <span className={`badge ${proposal.blocked ? "badge-red" : "badge-green"}`}>
-              {proposal.status}
-            </span>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {proposal.mode && (
+                <span className="badge badge-grey">{proposal.mode}</span>
+              )}
+              <span className={`badge ${proposal.blocked ? "badge-red" : "badge-green"}`}>
+                {proposal.status}
+              </span>
+            </div>
           </div>
+
+          {proposal.fallback_used && (
+            <div className="alert alert-info">
+              Embeddings unavailable — fell back to lexical placement scores.
+            </div>
+          )}
 
           {proposal.message && <div className="alert alert-info">{proposal.message}</div>}
 
@@ -216,10 +272,26 @@ export default function PlacementPage() {
                         </div>
                       </div>
 
-                      {/* Confidence Bar */}
+                      {/* Confidence & Score Breakdown */}
+                      {(s.lexical_score !== undefined || s.semantic_score !== undefined) && (
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                          <span className="badge badge-grey">
+                            Lexical: {Math.round((s.lexical_score || 0) * 100)}%
+                          </span>
+                          <span className="badge badge-grey">
+                            Semantic: {Math.round((s.semantic_score || 0) * 100)}%
+                          </span>
+                          <span className="badge badge-green">
+                            Combined: {Math.round(((s.combined_score ?? s.confidence) || 0) * 100)}%
+                          </span>
+                        </div>
+                      )}
+
                       <div style={{ marginTop: 10 }}>
                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 4 }}>
-                          <span className="muted">Confidence</span>
+                          <span className="muted">
+                            {s.combined_score !== undefined ? "Combined Confidence" : "Confidence"}
+                          </span>
                           <strong>{pct}%</strong>
                         </div>
                         <div style={{ height: 8, background: "#e2e8f0", borderRadius: 999, overflow: "hidden" }}>

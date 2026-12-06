@@ -23,9 +23,24 @@ from docgraph.agent import (
     save_llm_config,
     test_llm_connection,
 )
+from docgraph.auth import (
+    WorkflowStatus,
+    create_or_update_workflow,
+    get_approval_chain,
+    load_rbac_config,
+    submit_approval,
+    submit_rejection,
+)
 from docgraph.bot import create_bot_router, load_bot_config
 from docgraph.editor import apply_change
 from docgraph.graph.store import GraphStore
+from docgraph.i18n import (
+    export_xliff_list,
+    get_translation_impact,
+    get_translation_status,
+    record_translation_impact,
+    sync_xliff_translations,
+)
 from docgraph.impact import analyze_impact
 from docgraph.intent import IntentValidationError, parse_change_dict, parse_change_yaml
 from docgraph.mcp import find_orphans as mcp_find_orphans
@@ -245,6 +260,79 @@ def create_app(
     def _get_store() -> GraphStore:
         return GraphStore(resolved_db)
 
+    def _has_translation_tracking() -> bool:
+        if (resolved_repo / "translations").is_dir():
+            return True
+        if not resolved_db.exists():
+            return False
+        conn = sqlite3.connect(str(resolved_db))
+        try:
+            row = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='translation_status'"
+            ).fetchone()
+            if not row:
+                return False
+            cnt = conn.execute("SELECT COUNT(*) FROM translation_status").fetchone()
+            return bool(cnt and cnt[0] > 0)
+        except Exception:
+            return False
+        finally:
+            conn.close()
+
+    def _snapshot_translation_files(extra_paths: list[str] | None = None) -> dict[str, bytes]:
+        if not _has_translation_tracking():
+            return {}
+        status_data = get_translation_status(resolved_repo, resolved_db, sync=True)
+        tracked_paths = {
+            str(u.get("file_path") or "").strip().replace("\\", "/").lstrip("./")
+            for u in status_data.get("units", [])
+            if u.get("file_path")
+        }
+        for ep in extra_paths or []:
+            norm = str(ep or "").strip().replace("\\", "/").lstrip("./")
+            if norm:
+                tracked_paths.add(norm)
+        snapshots: dict[str, bytes] = {}
+        for rel in tracked_paths:
+            full = resolved_repo / rel
+            if full.is_file():
+                try:
+                    snapshots[rel] = full.read_bytes()
+                except OSError:
+                    pass
+        return snapshots
+
+    def _run_translation_impact_hook(
+        change_id: str,
+        before_snapshots: dict[str, bytes],
+        modified_files: list[str] | None = None,
+        deleted_files: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        if not before_snapshots and not _has_translation_tracking():
+            return None
+        candidate_paths = set(before_snapshots.keys())
+        for p in (modified_files or []) + (deleted_files or []):
+            norm = str(p or "").strip().replace("\\", "/").lstrip("./")
+            if norm:
+                candidate_paths.add(norm)
+        pairs: list[tuple[str, bytes, bytes]] = []
+        for rel in sorted(candidate_paths):
+            full = resolved_repo / rel
+            after_bytes = full.read_bytes() if full.is_file() else b""
+            before_bytes = before_snapshots.get(rel, b"")
+            if before_bytes != after_bytes and (before_bytes or after_bytes):
+                pairs.append((rel, before_bytes, after_bytes))
+        if not pairs:
+            return None
+        imp_report = record_translation_impact(
+            change_id=change_id,
+            repo_path=resolved_repo,
+            db_path=resolved_db,
+            before_after_files=pairs,
+            write_report=True,
+        )
+        return imp_report.to_dict()
+
     @app.get("/api/topics")
     def list_topics(
         product: str | None = Query(default=None),
@@ -435,6 +523,14 @@ def create_app(
         finally:
             store.close()
 
+        before_snapshots = (
+            _snapshot_translation_files(
+                [str(t.file_path) for t in getattr(report, "impacted_topics", []) if getattr(t, "file_path", "")]
+            )
+            if not dry_run
+            else {}
+        )
+
         result = apply_change(
             resolved_repo,
             intent,
@@ -447,6 +543,25 @@ def create_app(
         )
         result_dict = result.to_dict()
         if not dry_run:
+            trans_impact = _run_translation_impact_hook(
+                intent.change_id,
+                before_snapshots,
+                modified_files=result_dict.get("modified_files", []),
+            )
+            if trans_impact is not None:
+                result_dict["translation_impact"] = trans_impact
+            try:
+                chain_info = get_approval_chain(resolved_db, change_id=intent.change_id, repo_path=resolved_repo)
+                if chain_info.get("workflow") is not None:
+                    create_or_update_workflow(
+                        resolved_db,
+                        intent.change_id,
+                        action_type=intent.change_type,
+                        file_count=int(result_dict.get("counts", {}).get("total_files_changed", 0)),
+                        status=WorkflowStatus.APPLIED.value,
+                    )
+            except Exception:
+                pass
             _record_activity(
                 resolved_db,
                 action="apply_change",
@@ -909,6 +1024,12 @@ def create_app(
         source_topic = payload.get("source_topic")
         source_override = str(source_topic).strip() if isinstance(source_topic, str) and source_topic.strip() else None
 
+        before_snapshots = (
+            _snapshot_translation_files([source_override] if source_override else [])
+            if not dry_run
+            else {}
+        )
+
         try:
             result = split_topic(
                 resolved_repo,
@@ -927,6 +1048,15 @@ def create_app(
 
         result_dict = result.to_dict()
         if not dry_run:
+            split_cid = f"split-{Path(result.source_topic).stem}"
+            trans_impact = _run_translation_impact_hook(
+                split_cid,
+                before_snapshots,
+                modified_files=result_dict.get("modified_files", []),
+                deleted_files=result_dict.get("deleted_files", []),
+            )
+            if trans_impact is not None:
+                result_dict["translation_impact"] = trans_impact
             _record_activity(
                 resolved_db,
                 action="split_topic",
@@ -973,6 +1103,8 @@ def create_app(
         dry_run = bool(payload.get("dry_run", False))
         create_pr = bool(payload.get("create_pr", True))
 
+        before_snapshots = _snapshot_translation_files() if not dry_run else {}
+
         try:
             result = merge_topics(
                 resolved_repo,
@@ -999,6 +1131,14 @@ def create_app(
 
         result_dict = result.to_dict()
         if not dry_run:
+            merge_cid = f"merge-{Path(result.canonical_topic).stem}"
+            trans_impact = _run_translation_impact_hook(
+                merge_cid,
+                before_snapshots,
+                modified_files=result_dict.get("modified_files", []),
+            )
+            if trans_impact is not None:
+                result_dict["translation_impact"] = trans_impact
             _record_activity(
                 resolved_db,
                 action="merge_topics",
@@ -1203,6 +1343,204 @@ def create_app(
             "builds": [r.to_dict() for r in reports],
             "total": len(reports),
         }
+
+    @app.get("/api/translation-impact")
+    def api_get_translation_impact(change_id: str | None = Query(default=None)) -> dict[str, Any]:
+        return get_translation_impact(
+            resolved_repo,
+            resolved_db,
+            change_id=change_id.strip() if change_id and change_id.strip() else None,
+        )
+
+    @app.get("/api/translation-status")
+    def api_get_translation_status(topic_id: str | None = Query(default=None)) -> dict[str, Any]:
+        return get_translation_status(
+            resolved_repo,
+            resolved_db,
+            topic_id=topic_id.strip() if topic_id and topic_id.strip() else None,
+            sync=True,
+        )
+
+    @app.post("/api/translation-impact/record")
+    async def api_post_translation_impact_record(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        cid = str(payload.get("change_id") or "").strip()
+        if not cid:
+            raise HTTPException(status_code=400, detail="'change_id' is required.")
+
+        changed_elements = payload.get("changed_elements")
+        if changed_elements is not None and not isinstance(changed_elements, list):
+            raise HTTPException(status_code=400, detail="'changed_elements' must be a list of element IDs.")
+
+        report = record_translation_impact(
+            change_id=cid,
+            repo_path=resolved_repo,
+            db_path=resolved_db,
+            changed_elements=[str(e) for e in changed_elements] if changed_elements else None,
+            before_xml=payload.get("before_xml"),
+            after_xml=payload.get("after_xml"),
+            before_after_files=payload.get("before_after_files"),
+            file_path=str(payload.get("file_path") or ""),
+            topic_id=str(payload.get("topic_id") or ""),
+            languages=payload.get("languages"),
+            write_report=bool(payload.get("write_report", True)),
+        )
+        return JSONResponse(status_code=200, content=report.to_dict())
+
+    @app.get("/api/translation-export")
+    def api_get_translation_export(
+        status: str | None = Query(default=None),
+        language: str | None = Query(default=None),
+        change_id: str | None = Query(default=None),
+        format: str = Query(default="json"),
+    ) -> Any:
+        sync_xliff_translations(resolved_repo, resolved_db)
+        return export_xliff_list(
+            resolved_db,
+            status=status,
+            language=language,
+            change_id=change_id,
+            fmt=format,
+        )
+
+    @app.post("/api/approve")
+    async def post_approve(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        change_id = str(payload.get("change_id") or "").strip()
+        if not change_id:
+            raise HTTPException(status_code=400, detail="'change_id' is required.")
+
+        approver = str(
+            payload.get("approver")
+            or payload.get("actor")
+            or payload.get("user")
+            or request.headers.get("x-docgraph-user")
+            or ""
+        ).strip()
+        role = str(
+            payload.get("role")
+            or request.headers.get("x-docgraph-role")
+            or ""
+        ).strip().lower() or None
+        proposer = str(payload.get("proposer") or "").strip()
+        action_type = str(payload.get("action_type") or payload.get("type") or "edit").strip().lower()
+
+        raw_files = payload.get("files")
+        if payload.get("file_count") is not None:
+            file_count = int(payload.get("file_count") or 0)
+        elif isinstance(raw_files, list):
+            file_count = len(raw_files)
+        else:
+            file_count = 0
+
+        res = submit_approval(
+            resolved_db,
+            change_id=change_id,
+            approver=approver or (role or "writer"),
+            role=role,
+            proposer=proposer,
+            action_type=action_type,
+            file_count=file_count,
+            summary=str(payload.get("summary") or ""),
+            reason=str(payload.get("reason") or ""),
+            repo_path=resolved_repo,
+        )
+        _record_activity(
+            resolved_db,
+            action="rbac_approve",
+            change_id=change_id,
+            actor=res.approver,
+            approved=res.allowed,
+            ai_suggestion=f"{action_type} ({file_count} files)",
+            human_override="" if res.allowed else res.detail,
+            details={
+                "role": res.role,
+                "status": res.status,
+                "chain": res.chain,
+                "allowed": res.allowed,
+                "detail": res.detail,
+            },
+        )
+        return JSONResponse(status_code=res.status_code, content=res.to_dict())
+
+    @app.post("/api/reject")
+    async def post_reject(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        change_id = str(payload.get("change_id") or "").strip()
+        if not change_id:
+            raise HTTPException(status_code=400, detail="'change_id' is required.")
+
+        approver = str(
+            payload.get("approver")
+            or payload.get("actor")
+            or payload.get("user")
+            or payload.get("rejector")
+            or request.headers.get("x-docgraph-user")
+            or ""
+        ).strip()
+        role = str(
+            payload.get("role")
+            or request.headers.get("x-docgraph-role")
+            or ""
+        ).strip().lower() or None
+        proposer = str(payload.get("proposer") or "").strip()
+        action_type = str(payload.get("action_type") or payload.get("type") or "edit").strip().lower()
+        raw_files = payload.get("files")
+        file_count = (
+            int(payload.get("file_count") or 0)
+            if payload.get("file_count") is not None
+            else (len(raw_files) if isinstance(raw_files, list) else 0)
+        )
+        reason = str(payload.get("reason") or "Rejected by reviewer").strip()
+
+        res = submit_rejection(
+            resolved_db,
+            change_id=change_id,
+            approver=approver or (role or "writer"),
+            role=role,
+            proposer=proposer,
+            action_type=action_type,
+            file_count=file_count,
+            reason=reason,
+            repo_path=resolved_repo,
+        )
+        _record_activity(
+            resolved_db,
+            action="rbac_reject",
+            change_id=change_id,
+            actor=res.approver,
+            approved=False,
+            ai_suggestion=f"{action_type} ({file_count} files)",
+            human_override=reason,
+            details={"role": res.role, "status": res.status, "chain": res.chain, "reason": reason},
+        )
+        return JSONResponse(status_code=200, content=res.to_dict())
+
+    @app.get("/api/approvals")
+    def api_get_approvals(change_id: str | None = Query(default=None)) -> dict[str, Any]:
+        return get_approval_chain(
+            resolved_db,
+            change_id=change_id.strip() if change_id and change_id.strip() else None,
+            repo_path=resolved_repo,
+        )
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

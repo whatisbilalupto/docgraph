@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE task PUBLIC "-//OASIS//DTD DITA Task//EN" "task.dtd">
+<task id="install-v3" product="NimbusX" status="published">
+  <title>Installing NimbusX 3.0</title>
+  <shortdesc>Follow these twenty steps to install NimbusX 3.0 on your cluster.</shortdesc>
+  <prolog>
+    <metadata>
+      <prodinfo>
+        <prodname>NimbusX</prodname>
+        <vrmlist>
+          <vrm version="3.0"/>
+        </vrmlist>
+      </prodinfo>
+      <audience type="administrator"/>
+      <othermeta name="status" content="published"/>
+    </metadata>
+  </prolog>
+  <taskbody>
+    <steps>
+      <step id="install-step-1"><cmd>Verify system prerequisites and kernel version.</cmd></step>
+      <step id="install-step-2"><cmd>Download the NimbusX 3.0 release archive.</cmd></step>
+      <step id="install-step-3"><cmd>Extract the installer package into /opt/nimbusx.</cmd></step>
+      <step id="install-step-4"><cmd>Create the nimbusx service account and group.</cmd></step>
+      <step id="install-step-5"><cmd>Configure directory permissions for /var/lib/nimbusx.</cmd></step>
+      <step id="install-step-6"><cmd>Copy the sample configuration file to /etc/nimbusx/config.yaml.</cmd></step>
+      <step id="install-step-7"><cmd>Set the database connection URI in config.yaml.</cmd></step>
+      <step id="install-step-8"><cmd>Generate TLS certificates for internal node communication.</cmd></step>
+      <step id="install-step-9"><cmd>Install the TLS root certificate into the system trust store.</cmd></step>
+      <step id="install-step-10"><cmd>Initialize the metadata schema using nimbusx-admin init-db.</cmd></step>
+      <step id="install-step-11"><cmd>Validate the configuration with nimbusx-admin check-config.</cmd></step>
+      <step id="install-step-12"><cmd>Register the systemd unit file for the control plane.</cmd></step>
+      <step id="install-step-13"><cmd>Enable the nimbusx-control service to start on boot.</cmd></step>
+      <step id="install-step-14"><cmd>Start the nimbusx-control service and wait for readiness.</cmd></step>
+      <step id="install-step-15"><cmd>Verify cluster health via the local healthcheck endpoint.</cmd></step>
+      <step id="install-step-16"><cmd>Join worker nodes using the cluster bootstrap token.</cmd></step>
+      <step id="install-step-17"><cmd>Configure log rotation for /var/log/nimbusx.</cmd></step>
+      <step id="install-step-18"><cmd>Enable Prometheus metrics scraping on port 9090.</cmd></step>
+      <step id="install-step-19"><cmd>Run the post-install smoke test suite.</cmd></step>
+      <step id="install-step-20"><cmd>Archive the bootstrap token and confirm installation completion.</cmd></step>
+    </steps>
+  </taskbody>
+</task>

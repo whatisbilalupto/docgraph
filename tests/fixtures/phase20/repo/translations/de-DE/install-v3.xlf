@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">
+  <file original="install-v3.dita" source-language="en-US" target-language="de-DE" datatype="xml">
+    <body>
+      <trans-unit id="install-step-1">
+        <source>Verify system prerequisites and kernel version.</source>
+        <target>Ueberpruefen Sie die Systemvoraussetzungen und die Kernel-Version.</target>
+      </trans-unit>
+      <trans-unit id="install-step-2">
+        <source>Download the NimbusX 3.0 release archive.</source>
+        <target>Laden Sie das NimbusX 3.0 Release-Archiv herunter.</target>
+      </trans-unit>
+      <trans-unit id="install-step-3">
+        <source>Extract the installer package into /opt/nimbusx.</source>
+        <target>Entpacken Sie das Installationspaket nach /opt/nimbusx.</target>
+      </trans-unit>
+      <trans-unit id="install-step-4">
+        <source>Create the nimbusx service account and group.</source>
+        <target>Erstellen Sie das nimbusx-Dienstkonto und die Gruppe.</target>
+      </trans-unit>
+      <trans-unit id="install-step-5">
+        <source>Configure directory permissions for /var/lib/nimbusx.</source>
+        <target>Konfigurieren Sie die Verzeichnisberechtigungen fuer /var/lib/nimbusx.</target>
+      </trans-unit>
+      <trans-unit id="install-step-6">
+        <source>Copy the sample configuration file to /etc/nimbusx/config.yaml.</source>
+        <target>Kopieren Sie die Beispielkonfigurationsdatei nach /etc/nimbusx/config.yaml.</target>
+      </trans-unit>
+      <trans-unit id="install-step-7">
+        <source>Set the database connection URI in config.yaml.</source>
+        <target>Legen Sie den Datenbankverbindungs-URI in config.yaml fest.</target>
+      </trans-unit>
+      <trans-unit id="install-step-8">
+        <source>Generate TLS certificates for internal node communication.</source>
+        <target>Erzeugen Sie TLS-Zertifikate fuer die interne Knotenkommunikation.</target>
+      </trans-unit>
+      <trans-unit id="install-step-9">
+        <source>Install the TLS root certificate into the system trust store.</source>
+        <target>Installieren Sie das TLS-Stammzertifikat im System-Vertrauensspeicher.</target>
+      </trans-unit>
+      <trans-unit id="install-step-10">
+        <source>Initialize the metadata schema using nimbusx-admin init-db.</source>
+        <target>Initialisieren Sie das Metadatenschema mit nimbusx-admin init-db.</target>
+      </trans-unit>
+      <trans-unit id="install-step-11">
+        <source>Validate the configuration with nimbusx-admin check-config.</source>
+        <target>Validieren Sie die Konfiguration mit nimbusx-admin check-config.</target>
+      </trans-unit>
+      <trans-unit id="install-step-12">
+        <source>Register the systemd unit file for the control plane.</source>
+        <target>Registrieren Sie die systemd-Unit-Datei fuer die Steuerungsebene.</target>
+      </trans-unit>
+      <trans-unit id="install-step-13">
+        <source>Enable the nimbusx-control service to start on boot.</source>
+        <target>Aktivieren Sie den automatischen Start des Dienstes nimbusx-control.</target>
+      </trans-unit>
+      <trans-unit id="install-step-14">
+        <source>Start the nimbusx-control service and wait for readiness.</source>
+        <target>Starten Sie den Dienst nimbusx-control und warten Sie auf Bereitschaft.</target>
+      </trans-unit>
+      <trans-unit id="install-step-15">
+        <source>Verify cluster health via the local healthcheck endpoint.</source>
+        <target>Ueberpruefen Sie den Clusterzustand ueber den lokalen Healthcheck-Endpunkt.</target>
+      </trans-unit>
+      <trans-unit id="install-step-16">
+        <source>Join worker nodes using the cluster bootstrap token.</source>
+        <target>Fuegen Sie Worker-Knoten mit dem Cluster-Bootstrap-Token hinzu.</target>
+      </trans-unit>
+      <trans-unit id="install-step-17">
+        <source>Configure log rotation for /var/log/nimbusx.</source>
+        <target>Konfigurieren Sie die Protokollrotation fuer /var/log/nimbusx.</target>
+      </trans-unit>
+      <trans-unit id="install-step-18">
+        <source>Enable Prometheus metrics scraping on port 9090.</source>
+        <target>Aktivieren Sie das Prometheus-Metrik-Scraping auf Port 9090.</target>
+      </trans-unit>
+      <trans-unit id="install-step-19">
+        <source>Run the post-install smoke test suite.</source>
+        <target>Fuehren Sie die Smoke-Test-Suite nach der Installation aus.</target>
+      </trans-unit>
+      <trans-unit id="install-step-20">
+        <source>Archive the bootstrap token and confirm installation completion.</source>
+        <target>Archivieren Sie das Bootstrap-Token und bestaetigen Sie den Abschluss.</target>
+      </trans-unit>
+    </body>
+  </file>
+</xliff>

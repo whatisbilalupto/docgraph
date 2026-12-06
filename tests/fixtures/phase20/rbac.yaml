@@ -1,0 +1,5 @@
+users:
+  alice: writer
+  dave: writer
+  bob: lead
+  carol: admin

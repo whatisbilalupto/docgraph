@@ -6,6 +6,7 @@ import PlacementPage from "./pages/PlacementPage.jsx";
 import DuplicatesPage from "./pages/DuplicatesPage.jsx";
 import RefactorPage from "./pages/RefactorPage.jsx";
 import HealthPage from "./pages/HealthPage.jsx";
+import TranslationPage from "./pages/TranslationPage.jsx";
 import ActivityLogPage from "./pages/ActivityLogPage.jsx";
 import BotPage from "./pages/BotPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
@@ -17,6 +18,7 @@ const NAV_ITEMS = [
   { id: "DuplicatesPage", label: "Duplicates" },
   { id: "RefactorPage", label: "Refactor" },
   { id: "BotPage", label: "PR Bot" },
+  { id: "TranslationPage", label: "Translation" },
   { id: "HealthPage", label: "Health" },
   { id: "ActivityLogPage", label: "Activity Log" },
   { id: "SettingsPage", label: "Settings" },
@@ -80,6 +82,9 @@ export default function App() {
             />
           )}
           {activePage === "BotPage" && <BotPage initialPrNumber={initialPr} />}
+          {activePage === "TranslationPage" && (
+            <TranslationPage onOpenTopic={handleOpenTopicInGraph} />
+          )}
           {activePage === "HealthPage" && (
             <HealthPage onOpenTopic={handleOpenTopicInGraph} onNavigate={setActivePage} />
           )}

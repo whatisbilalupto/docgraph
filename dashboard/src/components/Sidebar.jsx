@@ -26,6 +26,11 @@ const NAV_GROUPS = [
     items: [
       { id: "Ditaval", label: "DITAVAL", icon: "filter_alt" },
       { id: "Diff", label: "Visual Diff", icon: "compare" },
+      { id: "AutofixPage", label: "Auto-Fix", icon: "auto_fix_high" },
+      { id: "CollabPage", label: "Collaboration", icon: "forum" },
+      { id: "TxnPage", label: "Atomic TXN", icon: "database" },
+      { id: "RagPage", label: "GraphRAG", icon: "psychology" },
+      { id: "ReviewPage", label: "Smart Review", icon: "fact_check" },
     ],
   },
   {

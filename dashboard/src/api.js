@@ -105,3 +105,84 @@ export async function listDiffResults(params = {}) {
 export async function approveDiff(payload) {
   return apiPostJson("/diff/approve", payload);
 }
+
+// Auto-Fix APIs
+export async function previewAutofix(payload) {
+  return apiPostJson("/autofix/preview", payload);
+}
+
+export async function applyAutofix(payload) {
+  return apiPostJson("/autofix/apply", payload);
+}
+
+export async function getAutofixHistory(params = {}) {
+  return apiGet("/autofix/history", params);
+}
+
+// Collab APIs
+export async function addCollabComment(payload) {
+  return apiPostJson("/collab/comments", payload);
+}
+
+export async function listCollabComments(params = {}) {
+  return apiGet("/collab/comments", params);
+}
+
+export async function resolveCollabComment(payload) {
+  return apiPostJson("/collab/comments/resolve", payload);
+}
+
+export async function getCollabPresence(params = {}) {
+  return apiGet("/collab/presence", params);
+}
+
+export async function acquireCollabLock(payload) {
+  return apiPostJson("/collab/lock", payload);
+}
+
+export async function releaseCollabLock(payload) {
+  return apiPostJson("/collab/unlock", payload);
+}
+
+// Atomic TXN APIs
+export async function txnIngest(payload = {}) {
+  return apiPostJson("/txn/ingest", payload);
+}
+
+export async function createTxnSnapshot(payload = {}) {
+  return apiPostJson("/txn/snapshot", payload);
+}
+
+export async function restoreTxnSnapshot(payload) {
+  return apiPostJson("/txn/restore", payload);
+}
+
+// GraphRAG APIs
+export async function buildRagIndex(payload = {}) {
+  return apiPostJson("/rag/index", payload);
+}
+
+export async function searchRag(params = {}) {
+  return apiGet("/rag/search", params);
+}
+
+export async function askRag(payload) {
+  return apiPostJson("/rag/ask", payload);
+}
+
+// Smart Review APIs
+export async function getReviewReadability() {
+  return apiGet("/review/readability");
+}
+
+export async function getReviewStale(days = 180) {
+  return apiGet("/review/stale", { days });
+}
+
+export async function getReviewDuplicates(threshold = 0.8) {
+  return apiGet("/review/duplicates", { threshold });
+}
+
+export async function getReviewSuggestions(params = {}) {
+  return apiGet("/review/suggestions", params);
+}

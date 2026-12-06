@@ -17,16 +17,31 @@ import OnboardingPage from "./pages/OnboardingPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
 import Ditaval from "./pages/Ditaval.jsx";
 import Diff from "./pages/Diff.jsx";
+import AutofixPage from "./pages/AutofixPage.jsx";
+import CollabPage from "./pages/CollabPage.jsx";
+import TxnPage from "./pages/TxnPage.jsx";
+import RagPage from "./pages/RagPage.jsx";
+import ReviewPage from "./pages/ReviewPage.jsx";
 
 const PAGE_ROUTES = {
   Ditaval: "/ditaval",
   Diff: "/diff",
+  AutofixPage: "/autofix",
+  CollabPage: "/collab",
+  TxnPage: "/txn",
+  RagPage: "/rag",
+  ReviewPage: "/review",
 };
 
 function resolveInitialPage() {
   const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
   if (path === "/ditaval") return "Ditaval";
   if (path === "/diff") return "Diff";
+  if (path === "/autofix") return "AutofixPage";
+  if (path === "/collab") return "CollabPage";
+  if (path === "/txn") return "TxnPage";
+  if (path === "/rag") return "RagPage";
+  if (path === "/review") return "ReviewPage";
   const params = new URLSearchParams(window.location.search);
   if (params.get("pr")) return "BotPage";
   if (params.get("page")) return params.get("page");
@@ -165,6 +180,11 @@ export default function App() {
             {activePage === "ActivityLogPage" && <ActivityLogPage />}
             {activePage === "Ditaval" && <Ditaval />}
             {activePage === "Diff" && <Diff />}
+            {activePage === "AutofixPage" && <AutofixPage />}
+            {activePage === "CollabPage" && <CollabPage />}
+            {activePage === "TxnPage" && <TxnPage />}
+            {activePage === "RagPage" && <RagPage />}
+            {activePage === "ReviewPage" && <ReviewPage />}
             {activePage === "OnboardingPage" && <OnboardingPage onNavigate={handleSelectPage} />}
             {activePage === "SettingsPage" && <SettingsPage />}
           </main>

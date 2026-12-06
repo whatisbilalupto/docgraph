@@ -14,6 +14,11 @@ const PAGE_META = {
   ActivityLogPage: { title: "Activity Log", subtitle: "Audited changes, approvals & operations" },
   Ditaval: { title: "DITAVAL & Taxonomy", subtitle: "Per-deliverable filtering and subjectScheme validation" },
   Diff: { title: "Visual Diff", subtitle: "HTML5 PNG baseline comparison and diff approvals" },
+  AutofixPage: { title: "Auto-Fix Governance", subtitle: "Confidence-gated link repair & lxml normalization" },
+  CollabPage: { title: "Collaboration & Review", subtitle: "Anchored comments, presence & 15m edit locks" },
+  TxnPage: { title: "Atomic TXN & Snapshots", subtitle: "All-or-nothing ingest & graph snapshots" },
+  RagPage: { title: "GraphRAG Retrieval", subtitle: "SQLite FTS5 + 1-hop graph extractive Q&A" },
+  ReviewPage: { title: "Smart Review", subtitle: "Readability, staleness, difflib duplicates & fixes" },
   OnboardingPage: { title: "Connect Repo", subtitle: "Repository connection & indexing setup" },
   SettingsPage: { title: "Settings", subtitle: "LLM, Embeddings, RBAC, PR Bot & DITA-OT" },
 };

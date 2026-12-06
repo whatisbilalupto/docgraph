@@ -110,3 +110,11 @@ The agent proposes an editable `change.yaml` draft (never editing files directly
 - **02:00** — Approve PR -> Mode B deprecation banner + `archive-2.0.ditamap` + PR batching
 - **03:00** — Command change (`--output` -> `--format`) classification (`task` auto-fix, `error` keep-as-is, `screenshot`, `keydef`, `conref`)
 - **04:00** — AI chat with local Ollama LLM proposing `change.yaml` draft with hallucination/approval guardrails
+
+---
+
+## 9. V2 Features Demo
+
+Ready for **DocGraph V2** (Topic Split & Merge, GitHub/GitLab PR Bot, DITA-OT Build Bridge, Semantic Embeddings, Translation Impact, RBAC Approval Chains, and Multi-Repo Federation)?
+
+See [V2_DEMO.md](V2_DEMO.md) for the complete 7-part V2 walkthrough, and [MIGRATION_V1_TO_V2.md](MIGRATION_V1_TO_V2.md) to upgrade existing V1 repositories with `docgraph migrate --from v1`.

@@ -10,7 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: ${{ matrix.python-version }} }
+        with:
+          python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
       - run: pytest -q --junitxml=pytest.xml
   frontend-unit:

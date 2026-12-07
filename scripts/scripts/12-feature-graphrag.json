@@ -1,0 +1,43 @@
+{
+  "video_id": "12-feature-graphrag",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "15. Ask Your Docs with GraphRAG",
+  "screenshot": "15-graphrag.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Ask Your Docs with GraphRAG",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:24",
+      "narration": "Select GraphRAG under V3 Governance in the left sidebar. Click Rebuild RAG Index to index every topic's title and body text into SQLite rag_fts, with automatic LIKE fallback when FTS5 is disabled, and verify the FTS5 status badge.",
+      "on_screen_action": "Open GraphRAG and click Rebuild RAG Index.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/rag"},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "button:has-text('Rebuild RAG Index')", "optional": true},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:24-0:50",
+      "narration": "Enter a documentation question or keywords, optionally scope by Product or Version, and click Search Graph or Ask Grounded Question. Read the Extractive Answer, Confidence badge, and Grounded Sources with 1-hop dependency chips. Unrelated queries cleanly return No relevant topics found.",
+      "on_screen_action": "Fill question, click Ask Grounded Question, inspect grounded sources.",
+      "steps": [
+        {"action": "fill", "selector": "input[placeholder*='DITA documentation question']", "value": "How do I install NimbusX?"},
+        {"action": "click", "selector": "button:has-text('Ask Grounded Question')", "optional": true},
+        {"action": "wait", "ms": 1400}
+      ],
+      "capture_screenshot": "15-graphrag.png"
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · GraphRAG",
+      "steps": []
+    }
+  ]
+}

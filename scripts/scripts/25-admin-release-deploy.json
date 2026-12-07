@@ -1,0 +1,40 @@
+{
+  "video_id": "25-admin-release-deploy",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "27. Deploy Docs to GitHub Pages",
+  "screenshot": "27-deploy-pages.png",
+  "voice": "am_adam",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Deploy Docs to GitHub Pages",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "Verify mkdocs.yml sets site_url to whatisbilalupto.github.io slash docgraph and use_directory_urls true. Run mkdocs build with strict mode to confirm zero broken links, and preview locally at 127.0.0.1 port 8001 before pushing.",
+      "on_screen_action": "Open local MkDocs Admin Guide at http://127.0.0.1:8001/docgraph/.",
+      "steps": [
+        {"action": "goto", "url": "http://127.0.0.1:8001/docgraph/"},
+        {"action": "wait", "ms": 1200}
+      ],
+      "capture_screenshot": "27-deploy-pages.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "Push your branch or merge to main to trigger the deploy-docs GitHub Actions workflow. Under Repository Settings Pages, select Deploy from a branch using gh-pages root, wait for the workflow to turn green, and open your live DocGraph Admin Guide.",
+      "on_screen_action": "Scroll through rendered MkDocs Material Admin Guide.",
+      "steps": [
+        {"action": "scroll", "y": 400},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · GitHub Pages",
+      "steps": []
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "video_id": "24-admin-troubleshooting",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "26. Troubleshoot Common Issues",
+  "screenshot": "26-troubleshooting.png",
+  "voice": "am_adam",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Troubleshoot Common Issues",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "When Atomic TXN reports Rolled Back, read the failed file path and XML syntax detail in the outcome banner, fix the offending DITA file, and re-run Atomic Ingest. For failed builds, open Health to inspect Build Warnings and verify DITA_OT_HOME under Settings.",
+      "on_screen_action": "Open Health and inspect Build Warnings and Broken Links.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 800},
+        {"action": "click", "selector": "[data-nav-id='HealthPage']"},
+        {"action": "wait", "ms": 1300}
+      ],
+      "capture_screenshot": "26-troubleshooting.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "If a topic is missing from the graph, search its ID in the topbar or check Health Orphans List, then run Connect Repo Initial Index. For renamed targets, open Auto-Fix, preview the suggestion, and apply the repair when confidence is at least 0.85.",
+      "on_screen_action": "Switch to Auto-Fix and inspect confidence gate.",
+      "steps": [
+        {"action": "click", "selector": "[data-nav-id='AutofixPage']"},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Troubleshooting",
+      "steps": []
+    }
+  ]
+}

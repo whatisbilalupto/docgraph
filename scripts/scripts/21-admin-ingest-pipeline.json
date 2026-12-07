@@ -1,0 +1,42 @@
+{
+  "video_id": "21-admin-ingest-pipeline",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "21. Build an Ingest Pipeline",
+  "screenshot": "21-ingest-pipeline.png",
+  "voice": "am_adam",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Build an Ingest Pipeline",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "To keep your knowledge graph current, run an initial full repository index from Connect Repo or the CLI, and trigger incremental updates whenever files change. For untrusted external contributions, use Atomic TXN for all-or-nothing batch commits.",
+      "on_screen_action": "Open Connect Repo and inspect indexing summary.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 800},
+        {"action": "click", "selector": "[data-nav-id='OnboardingPage']"},
+        {"action": "wait", "ms": 1200}
+      ],
+      "capture_screenshot": "21-ingest-pipeline.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "In CI or on a schedule, chain docgraph index with docgraph validate and Rebuild RAG Index so both the SQLite graph database and FTS5 GraphRAG index stay synchronized, while PR Bot keeps blast-radius reports current on every commit.",
+      "on_screen_action": "Switch to GraphRAG and click Rebuild RAG Index.",
+      "steps": [
+        {"action": "click", "selector": "[data-nav-id='RagPage']"},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Ingest Pipeline",
+      "steps": []
+    }
+  ]
+}

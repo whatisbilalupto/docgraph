@@ -1,0 +1,59 @@
+{
+  "video_id": "01-feature-graph-explorer",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "4. Explore Your Doc Graph",
+  "screenshot": "04-graph-explorer.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Explore Your Doc Graph",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:24",
+      "narration": "Graph Explorer lets you search topics, trace dependencies across one or two hops, and filter by product, version, or edge type. Click the topbar search input or press Control K to open the quick-jump command palette, type install, and select a matching topic to focus it on the canvas.",
+      "on_screen_action": "Open Graph Explorer, focus topbar search, type install, select result.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "[data-nav-id='GraphExplorer']"},
+        {"action": "wait", "ms": 800},
+        {"action": "fill", "selector": "input[placeholder*='Search'], input[placeholder*='topic_id']", "value": "install"},
+        {"action": "wait", "ms": 1000}
+      ]
+    },
+    {
+      "time": "0:24-0:48",
+      "narration": "Click any topic or map node directly on the React Flow canvas to open the Topic Inspector drawer on the right. Review incoming and outgoing edges grouped by edge type, toggle between one-hop and two-hop neighborhood depth, and click View Content to inspect the underlying DITA XML.",
+      "on_screen_action": "Click node on canvas, inspect Topic Inspector drawer, toggle 2-hop and 1-hop.",
+      "steps": [
+        {"action": "click", "selector": ".react-flow__node >> nth=0", "optional": true},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "button:has-text('2-hop')", "optional": true},
+        {"action": "wait", "ms": 1100},
+        {"action": "click", "selector": "button:has-text('1-hop')", "optional": true},
+        {"action": "wait", "ms": 800}
+      ],
+      "capture_screenshot": "04-graph-explorer.png"
+    },
+    {
+      "time": "0:48-1:10",
+      "narration": "Use the Filters rail on the left to narrow the graph by Product, Version, Status, or individual edge types such as INCLUDES, XREFS, CONREFS, and KEYREFS. Click Reset at any time to restore the full repository topology.",
+      "on_screen_action": "Adjust left Filters rail and click Reset.",
+      "steps": [
+        {"action": "click", "selector": "button:has-text('Reset')", "optional": true},
+        {"action": "wait", "ms": 1000},
+        {"action": "click", "selector": "button[title='Fit view'], button:has-text('Fit')", "optional": true},
+        {"action": "wait", "ms": 900}
+      ]
+    },
+    {
+      "time": "1:10-1:15",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Graph Explorer",
+      "steps": []
+    }
+  ]
+}

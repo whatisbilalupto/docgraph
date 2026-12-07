@@ -1,0 +1,44 @@
+{
+  "video_id": "15-feature-multirepo-federation",
+  "title": "DocGraph — DITA Workbench",
+  "subtitle": "17. Federate Multiple Repos",
+  "screenshot": "17-federation.png",
+  "voice": "af_heart",
+  "segments": [
+    {
+      "time": "0:00-0:02",
+      "narration": "",
+      "on_screen_action": "Title card: Federate Multiple Repos",
+      "steps": []
+    },
+    {
+      "time": "0:02-0:26",
+      "narration": "Select Federation under Governance and V2 in the left sidebar to view all repositories configured in repos.yaml. Click Plan Multi-Repo PRs to order pull requests so upstream component repositories update before downstream product guides.",
+      "on_screen_action": "Open Federation view and click Plan Multi-Repo PRs.",
+      "steps": [
+        {"action": "goto", "url": "http://localhost:5173/"},
+        {"action": "wait", "ms": 800},
+        {"action": "click", "selector": "[data-nav-id='MultiRepoPage']"},
+        {"action": "wait", "ms": 1200},
+        {"action": "click", "selector": "button:has-text('Plan Multi-Repo PRs')", "optional": true},
+        {"action": "wait", "ms": 1200}
+      ],
+      "capture_screenshot": "17-federation.png"
+    },
+    {
+      "time": "0:26-0:50",
+      "narration": "Switch to Graph Explorer and select a federated repository from the Repo Scope selector to inspect cross-repo conref and xref edges. Back in Federation, click Execute Step after approving each ordered repository PR.",
+      "on_screen_action": "Scroll through Federation dependency plan.",
+      "steps": [
+        {"action": "scroll", "y": 280},
+        {"action": "wait", "ms": 1200}
+      ]
+    },
+    {
+      "time": "0:50-0:55",
+      "narration": "",
+      "on_screen_action": "Outro card: DocGraph — DITA Workbench · Multi-Repo Federation",
+      "steps": []
+    }
+  ]
+}

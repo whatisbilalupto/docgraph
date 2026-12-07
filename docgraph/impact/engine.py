@@ -980,6 +980,22 @@ class ImpactEngine:
             if resolved_fp:
                 keydefs_by_target_file.setdefault(resolved_fp, []).append(kd)
 
+        def _index_edges(edges_list: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
+            by_src: dict[str, list[dict[str, Any]]] = {}
+            by_tgt_fp: dict[str, list[dict[str, Any]]] = {}
+            for edge in edges_list:
+                src = str(edge.get("source") or "")
+                by_src.setdefault(src, []).append(edge)
+                tgt = str(edge.get("target") or "")
+                if "://" not in tgt:
+                    tgt_fp = GraphStore._extract_file_path_from_key(tgt)
+                    by_tgt_fp.setdefault(tgt_fp, []).append(edge)
+            return by_src, by_tgt_fp
+
+        conrefs_by_src, conrefs_by_tgt_fp = _index_edges(conref_edges)
+        xrefs_by_src, xrefs_by_tgt_fp = _index_edges(xref_edges)
+        keyrefs_by_src, _ = _index_edges(keyref_edges)
+
         # 2. BFS transitive traversal with visited protection
         visited: set[str] = set(states.keys())
         queue: deque[str] = deque(sorted(states.keys()))
@@ -1057,15 +1073,13 @@ class ImpactEngine:
             )
 
             # 2a. Outgoing CONREFS
-            for edge in conref_edges:
-                if edge["source"] != cur_key:
-                    continue
+            for edge in conrefs_by_src.get(cur_key, ()):
                 for nbr in self._resolve_target_topics(str(edge["target"]), intent):
                     cur_state.has_outgoing_conref_to_impacted = True
                     enqueue_or_update(nbr, cur_state, "conref")
 
             # 2b. Incoming CONREFS
-            for edge in conref_edges:
+            for edge in conrefs_by_tgt_fp.get(cur_fp, ()):
                 if not edge_targets_node(edge, cur_key, cur_fp):
                     continue
                 src_topic = topics_by_key.get(str(edge["source"]))
@@ -1080,7 +1094,7 @@ class ImpactEngine:
                 enqueue_or_update(src_topic, cur_state, "conref")
 
             # 2c. Incoming XREFS
-            for edge in xref_edges:
+            for edge in xrefs_by_tgt_fp.get(cur_fp, ()):
                 if not edge_targets_node(edge, cur_key, cur_fp):
                     continue
                 src_topic = topics_by_key.get(str(edge["source"]))
@@ -1099,18 +1113,14 @@ class ImpactEngine:
 
             # 2d. Outgoing XREFS (from seeds or matching/empty version topics)
             if cur_key in seed_keys or not cur_ver or _norm_eq(cur_ver, intent.version):
-                for edge in xref_edges:
-                    if edge["source"] != cur_key:
-                        continue
+                for edge in xrefs_by_src.get(cur_key, ()):
                     if edge.get("metadata", {}).get("scope") == "external":
                         continue
                     for nbr in self._resolve_target_topics(str(edge["target"]), intent):
                         enqueue_or_update(nbr, cur_state, "xref")
 
             # 2e. Outgoing KEYREFS from current node
-            for edge in keyref_edges:
-                if edge["source"] != cur_key:
-                    continue
+            for edge in keyrefs_by_src.get(cur_key, ()):
                 raw_kref = str(edge.get("target") or "").strip()
                 kname = raw_kref.split("/", 1)[0].strip()
                 if not kname:

@@ -48,20 +48,26 @@ jobs:
         working-directory: ./dashboard
       - run: npx playwright install --with-deps chromium
         working-directory: ./dashboard
-      - name: Start API server
+      - name: Start API server and run Playwright E2E
         run: |
-          python -m uvicorn docgraph.api.main:app --port 8000 &
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
+          python -m uvicorn docgraph.api.main:app --port 8000 >/tmp/uvicorn.log 2>&1 &
+          API_PID=$!
+          trap "kill $API_PID 2>/dev/null || true" EXIT
           for i in $(seq 1 30); do
             if curl -sf http://localhost:8000/api/health >/dev/null; then
               echo "API is ready"
-              exit 0
+              break
             fi
             sleep 1
           done
-          echo "API health check timed out"
-          exit 1
-      - run: npx playwright test --workers=1 --reporter=line
-        working-directory: ./dashboard
+          if ! curl -sf http://localhost:8000/api/health >/dev/null; then
+            echo "API failed health check"
+            cat /tmp/uvicorn.log || true
+            exit 1
+          fi
+          cd dashboard
+          npx playwright test --workers=1 --reporter=line
       - uses: actions/upload-artifact@v4
         if: always()
         with:

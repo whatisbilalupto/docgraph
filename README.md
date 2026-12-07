@@ -1,5 +1,8 @@
 # DocGraph
 
+[![DocGraph Full Tests](https://github.com/whatisbilalupto/docgraph/actions/workflows/test.yml/badge.svg)](https://github.com/whatisbilalupto/docgraph/actions/workflows/test.yml)
+[![Admin Guide](https://img.shields.io/badge/docs-Admin%20Guide-4f46e5)](https://whatisbilalupto.github.io/docgraph/)
+
 **DocGraph** is an offline-capable, graph-native DITA knowledge graph, impact analyzer, validator, and safe change-governance layer for large technical documentation teams. **DITA-OT remains the publisher**; DocGraph provides the structural understanding, dependency-aware impact classification, human-approved editing, and PR batching layer on top.
 
 ---

@@ -104,6 +104,37 @@ def test_onboarding_and_multi_edge_graph_filter(tmp_path: Path) -> None:
     edge_types = {e["edge_type"] for e in g.json().get("edges", [])}
     assert edge_types.issubset({"INCLUDES", "CONREFS"})
 
+    browse = client.get("/api/onboarding/browse", params={"path": str(_repo.parent)})
+    assert browse.status_code == 200
+    assert any(e["path"] == str(_repo.resolve()) for e in browse.json()["entries"])
+    assert "workspace_root" in browse.json()
+
+    empty_dir = tmp_path / "empty-non-dita"
+    empty_dir.mkdir()
+    empty_res = client.post("/api/onboarding/connect", json={"provider": "local", "local_path": str(empty_dir)})
+    assert empty_res.status_code == 200
+    assert empty_res.json()["connected"] is False
+    assert empty_res.json()["empty_dita"] is True
+    assert "No DITA files found" in empty_res.json()["warning"]
+
+    bad_local = client.post("/api/onboarding/connect", json={"provider": "local", "local_path": str(tmp_path / "missing-dir")})
+    assert bad_local.status_code == 400
+    bad_gh = client.post("/api/onboarding/connect", json={"provider": "github", "repo_url": ""})
+    assert bad_gh.status_code == 400
+
+    alt_repo = tmp_path / "alt-docs"
+    alt_repo.mkdir()
+    (alt_repo / "hello.dita").write_text(
+        '<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN" "topic.dtd">'
+        '<topic id="hello"><title>Hello</title><body><p>Hi</p></body></topic>',
+        encoding="utf-8",
+    )
+    ok_local = client.post("/api/onboarding/connect", json={"provider": "github", "local_path": str(alt_repo)})
+    assert ok_local.status_code == 200
+    assert ok_local.json()["connected"] is True
+    assert ok_local.json()["topics_count"] == 1
+    assert client.get("/api/onboarding/status").json()["repo_path"] == str(alt_repo.resolve())
+
 
 def test_settings_rbac_bot_and_dita_ot_endpoints(tmp_path: Path) -> None:
     """GET/POST endpoints for RBAC, Bot (non-secret), and DITA-OT configs work cleanly."""

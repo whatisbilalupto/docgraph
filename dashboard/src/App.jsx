@@ -24,6 +24,18 @@ import RagPage from "./pages/RagPage.jsx";
 import ReviewPage from "./pages/ReviewPage.jsx";
 
 const PAGE_ROUTES = {
+  GraphExplorer: "/",
+  ChangesPage: "/changes",
+  PlacementPage: "/placement",
+  RefactorPage: "/refactor",
+  HealthPage: "/health",
+  DuplicatesPage: "/duplicates",
+  TranslationPage: "/translation",
+  MultiRepoPage: "/federation",
+  BotPage: "/bot",
+  ActivityLogPage: "/activity",
+  OnboardingPage: "/onboarding",
+  SettingsPage: "/settings",
   Ditaval: "/ditaval",
   Diff: "/diff",
   AutofixPage: "/autofix",
@@ -33,15 +45,13 @@ const PAGE_ROUTES = {
   ReviewPage: "/review",
 };
 
+const ROUTE_TO_PAGE = Object.fromEntries(
+  Object.entries(PAGE_ROUTES).map(([pageId, route]) => [route, pageId])
+);
+
 function resolveInitialPage() {
-  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (path === "/ditaval") return "Ditaval";
-  if (path === "/diff") return "Diff";
-  if (path === "/autofix") return "AutofixPage";
-  if (path === "/collab") return "CollabPage";
-  if (path === "/txn") return "TxnPage";
-  if (path === "/rag") return "RagPage";
-  if (path === "/review") return "ReviewPage";
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase() || "/";
+  if (ROUTE_TO_PAGE[path]) return ROUTE_TO_PAGE[path];
   const params = new URLSearchParams(window.location.search);
   if (params.get("pr")) return "BotPage";
   if (params.get("page")) return params.get("page");
@@ -74,7 +84,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    apiGet("/health")
+    apiGet("/health", { include_duplicates: false })
       .then((h) => {
         const c = h?.counts || {};
         const healthAlerts =

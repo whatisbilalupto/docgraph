@@ -33,6 +33,7 @@ export default function OnboardingPage({ onNavigate }) {
   const repoUrlInputRef = useRef(null);
   const folderInputRef = useRef(null);
   const browseReqIdRef = useRef(0);
+  const connectingRef = useRef(false);
 
   const showToast = (type, message) => {
     setToast({ type, message });
@@ -104,6 +105,7 @@ export default function OnboardingPage({ onNavigate }) {
   };
 
   const handleConnect = async ({ forceLocal = false, overrideLocalPath = "" } = {}) => {
+    if (connectingRef.current) return;
     const pathToOpen = String(overrideLocalPath || selectedFolder).trim();
     const isLocalFlow = providerMode === "local" || forceLocal || Boolean(overrideLocalPath);
     if (isLocalFlow && !pathToOpen) {
@@ -120,6 +122,7 @@ export default function OnboardingPage({ onNavigate }) {
       return;
     }
 
+    connectingRef.current = true;
     if (isLocalFlow) {
       setSelectedFolder(pathToOpen);
       setBrowseOpen(false);
@@ -131,7 +134,7 @@ export default function OnboardingPage({ onNavigate }) {
     setError("");
     try {
       const res = await apiPostJson("/onboarding/connect", {
-        provider: providerMode,
+        provider: isLocalFlow ? "local" : providerMode,
         local_path: isLocalFlow ? pathToOpen : "",
         repo_url: isLocalFlow ? "" : repoUrl.trim(),
         branch: branch.trim() || "main",
@@ -161,11 +164,13 @@ export default function OnboardingPage({ onNavigate }) {
     } catch (err) {
       showToast("error", err?.message || "Failed to connect repository.");
     } finally {
+      connectingRef.current = false;
       setConnecting(false);
     }
   };
 
   const handleConfirmBrowseSelection = (explicitFolder = "") => {
+    if (connectingRef.current) return;
     const chosen = String(
       explicitFolder || highlightedFolder || browseData?.current_path || ""
     ).trim();

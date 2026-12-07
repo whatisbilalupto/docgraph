@@ -129,7 +129,34 @@ def test_onboarding_and_multi_edge_graph_filter(tmp_path: Path) -> None:
         '<topic id="hello"><title>Hello</title><body><p>Hi</p></body></topic>',
         encoding="utf-8",
     )
-    ok_local = client.post("/api/onboarding/connect", json={"provider": "github", "local_path": str(alt_repo)})
+    # Security blocker #1: provider != "local" must ignore local_path and require repo_url
+    gh_with_local = client.post(
+        "/api/onboarding/connect",
+        json={"provider": "github", "local_path": str(alt_repo)},
+    )
+    assert gh_with_local.status_code == 400
+    assert client.get("/api/onboarding/status").json()["repo_path"] == str(empty_dir.resolve()) or client.get("/api/onboarding/status").json()["repo_path"] == str(_repo.resolve())
+
+    # Security blocker #2: reject embedded credentials/tokens and disallowed transports; never echo secret
+    for bad_url in (
+        "https://ghp_secrettoken123@github.com/org/repo.git",
+        "https://alice:s3cr3t@gitlab.com/org/repo.git",
+        "file:///tmp/repo",
+        "git://github.com/org/repo.git",
+        "ssh://git@github.com/org/repo.git",
+        "http://github.com/org/repo.git",
+        "https://evil.example.com/org/repo.git",
+    ):
+        res_bad = client.post(
+            "/api/onboarding/connect",
+            json={"provider": "github", "repo_url": bad_url},
+        )
+        assert res_bad.status_code == 400, f"Expected 400 for {bad_url}, got {res_bad.status_code}"
+        detail = res_bad.json().get("detail", "")
+        assert "ghp_secrettoken123" not in detail
+        assert "s3cr3t" not in detail
+
+    ok_local = client.post("/api/onboarding/connect", json={"provider": "local", "local_path": str(alt_repo)})
     assert ok_local.status_code == 200
     assert ok_local.json()["connected"] is True
     assert ok_local.json()["topics_count"] == 1

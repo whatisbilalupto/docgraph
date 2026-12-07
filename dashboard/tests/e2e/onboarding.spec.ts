@@ -165,6 +165,25 @@ test.describe("A. Onboarding — Local Folder Browser, Edge Fixtures, GitHub & G
     await page.getByRole("button", { name: /^Hide$/i }).click();
     await expect(page.getByTestId("provider-connect-panel")).toHaveCount(0);
 
+    // Double-clicking Open This Folder fires only 1 /api/onboarding/connect request
+    let connectRequests = 0;
+    const reqListener = (req: import("@playwright/test").Request) => {
+      if (req.url().includes("/api/onboarding/connect") && req.method() === "POST") {
+        connectRequests += 1;
+      }
+    };
+    page.on("request", reqListener);
+    await page.getByRole("button", { name: /Use Local Folder/i }).click();
+    await folderInput.fill(fixturesRoot);
+    await page.getByRole("button", { name: /Browse Folders/i }).click();
+    const dialog = page.getByRole("dialog", { name: /Select Local Folder/i });
+    await dialog.locator("div.cursor-pointer").filter({ has: page.getByText("sample-dita", { exact: true }) }).first().click();
+    await dialog.getByRole("button", { name: /Open This Folder/i }).dblclick();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/Connected LOCAL \(3 topics, 1 maps\)/i)).toBeVisible();
+    page.off("request", reqListener);
+    expect(connectRequests).toBe(1);
+
     // Only assert uncaught JS errors (400 error responses tested intentionally above are ignored)
     const runtimeErrors = errors.filter((e) => !e.includes("400"));
     expect(runtimeErrors).toEqual([]);

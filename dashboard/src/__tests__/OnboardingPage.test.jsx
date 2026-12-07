@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import OnboardingPage from "../pages/OnboardingPage.jsx";
 
 vi.mock("../api.js", () => ({
@@ -150,5 +150,45 @@ describe("OnboardingPage (A1-A20)", () => {
     expect(screen.getByText(/GitLab Repository Setup/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Hide$/i }));
     expect(screen.queryByTestId("provider-connect-panel")).not.toBeInTheDocument();
+  });
+
+  it("prevents duplicate requests when double-clicking Open This Folder and sends provider='local' (A14)", async () => {
+    let resolveConnect;
+    apiPostJson.mockImplementation(
+      () => new Promise((resolve) => { resolveConnect = resolve; })
+    );
+
+    render(<OnboardingPage onNavigate={vi.fn()} />);
+    await screen.findByPlaceholderText(/examples\/nimbusx-demo/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Connect GitHub/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Open from local/i }));
+    const dialog = await screen.findByRole("dialog", { name: /Select Local Folder/i });
+    const row = within(dialog).getByText("sample-dita");
+    fireEvent.click(row);
+
+    const openThisBtn = within(dialog).getByRole("button", { name: /Open This Folder/i });
+    fireEvent.click(openThisBtn);
+    fireEvent.click(openThisBtn);
+
+    expect(apiPostJson).toHaveBeenCalledTimes(1);
+    expect(apiPostJson).toHaveBeenCalledWith(
+      "/onboarding/connect",
+      expect.objectContaining({
+        provider: "local",
+        local_path: "D:\\n8n\\docgraph\\examples\\sample-dita",
+        repo_url: "",
+      })
+    );
+
+    resolveConnect({
+      connected: true,
+      empty_dita: false,
+      provider: "local",
+      repo_path: "D:\\n8n\\docgraph\\examples\\sample-dita",
+      topics_count: 3,
+      maps_count: 1,
+    });
+    expect(await screen.findByText(/Connected LOCAL \(3 topics, 1 maps\)/i)).toBeInTheDocument();
   });
 });

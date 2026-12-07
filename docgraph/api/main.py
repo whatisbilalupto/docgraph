@@ -13,6 +13,7 @@ import re
 import sqlite3
 import subprocess
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -2189,30 +2190,74 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"Folder does not exist: {candidate_raw}")
         return p
 
+    def _redact_remote_urls(text: str) -> str:
+        return re.sub(r"(?:https?|git|ssh|file)://[^\s'\"]+|git@[^\s'\"]+", "<redacted-url>", text or "")
+
     def _normalize_remote_url(provider: str, raw_url: str) -> str:
         text = str(raw_url or "").strip()
         if not text:
             raise HTTPException(
                 status_code=400,
-                detail=f"Enter a {provider.capitalize()} repository URL or owner/repo, or choose Open Local Clone.",
+                detail=f"Enter a {provider.capitalize()} repository URL or owner/repo, or choose Open from local.",
             )
-        if text.startswith("-"):
+        if text.startswith("-") or any(ch.isspace() for ch in text):
             raise HTTPException(status_code=400, detail="Invalid repository URL.")
-        host = "github.com" if provider == "github" else "gitlab.com"
+
+        lower = text.lower()
+        for forbidden_scheme in ("git://", "ssh://", "file://", "http://"):
+            if lower.startswith(forbidden_scheme):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Unsupported repository transport. Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: are allowed.",
+                )
+
         if re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", text):
+            if ".." in text.split("/"):
+                raise HTTPException(status_code=400, detail="Invalid repository URL.")
+            host = "github.com" if provider == "github" else "gitlab.com"
             slug = text[:-4] if text.endswith(".git") else text
             return f"https://{host}/{slug}.git"
-        if not (
-            text.startswith("https://")
-            or text.startswith("http://")
-            or text.startswith("git@")
-            or text.startswith("file://")
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Repository URL must start with https://, http://, git@, or use owner/repo format.",
-            )
-        return text
+
+        if lower.startswith("https://"):
+            parsed = urlsplit(text)
+            if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Repository URL must not embed credentials or tokens.",
+                )
+            hostname = (parsed.hostname or "").lower()
+            if hostname not in {"github.com", "gitlab.com"} or parsed.port is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only github.com and gitlab.com repository URLs are allowed.",
+                )
+            if parsed.query or parsed.fragment:
+                raise HTTPException(status_code=400, detail="Invalid repository URL.")
+            parts = [part for part in parsed.path.split("/") if part]
+            if (
+                len(parts) < 2
+                or ".." in parts
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts)
+            ):
+                raise HTTPException(status_code=400, detail="Invalid repository path in URL.")
+            slug = "/".join(parts)
+            slug = slug[:-4] if slug.endswith(".git") else slug
+            return f"https://{hostname}/{slug}.git"
+
+        ssh_match = re.fullmatch(
+            r"git@(github\.com|gitlab\.com):([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+?)(?:\.git)?",
+            text,
+        )
+        if ssh_match:
+            ssh_host, ssh_path = ssh_match.groups()
+            if ".." in ssh_path.split("/"):
+                raise HTTPException(status_code=400, detail="Invalid repository path in URL.")
+            return f"git@{ssh_host}:{ssh_path}.git"
+
+        raise HTTPException(
+            status_code=400,
+            detail="Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: URLs (or owner/repo) are allowed.",
+        )
 
     @app.get("/api/onboarding/browse")
     def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
@@ -2290,8 +2335,10 @@ def create_app(
         branch_name = str(payload.get("branch") or "main").strip() or "main"
         docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
 
-        if provider == "local" or local_path_raw:
+        repo_slug = ""
+        if provider == "local":
             chosen_root = _resolve_local_dir(local_path_raw)
+            repo_url_raw = ""
         else:
             normalized_url = _normalize_remote_url(provider, repo_url_raw)
             repo_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", normalized_url.rstrip("/").split("/")[-1].removesuffix(".git")).strip("-") or "repo"
@@ -2310,15 +2357,19 @@ def create_app(
                 try:
                     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
                 except subprocess.TimeoutExpired as exc:
-                    raise HTTPException(status_code=400, detail=f"Timed out cloning {normalized_url} after 30s.") from exc
-                if proc.returncode != 0:
-                    err_msg = (proc.stderr or proc.stdout or "git clone failed").strip().splitlines()[-1]
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Failed to connect {provider.capitalize()} repo ({normalized_url}): {err_msg}",
+                        detail=f"Timed out cloning {provider.capitalize()} repository '{repo_slug}' after 30s.",
+                    ) from exc
+                if proc.returncode != 0:
+                    err_msg = (proc.stderr or proc.stdout or "git clone failed").strip().splitlines()[-1]
+                    safe_err = _redact_remote_urls(err_msg)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Failed to connect {provider.capitalize()} repo '{repo_slug}': {safe_err}",
                     )
             chosen_root = dest_dir
-            repo_url_raw = normalized_url
+            repo_url_raw = ""
 
         target_dir = chosen_root
         if docs_sub and docs_sub not in {".", "docs"}:
@@ -2358,7 +2409,7 @@ def create_app(
             actor=str(payload.get("actor") or "human"),
             approved=True,
             ai_suggestion=f"Connected {provider} workspace ({summary.topics_count} topics, {summary.maps_count} maps)",
-            details={"provider": provider, "repo_path": str(target_dir), "repo_url": repo_url_raw, **summary_dict},
+            details={"provider": provider, "repo_path": str(target_dir), "repo_slug": repo_slug, **summary_dict},
         )
         return {
             "connected": True,

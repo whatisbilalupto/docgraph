@@ -545,6 +545,9 @@ def test_dashboard_refactor_page_exists_and_builds() -> None:
     assert app_jsx.is_file()
     assert "RefactorPage" in app_jsx.read_text(encoding="utf-8")
 
+    if not (DASHBOARD_DIR / "node_modules").is_dir():
+        pytest.skip("dashboard/node_modules not installed in Python-only CI job (covered by frontend-unit)")
+
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     proc = subprocess.run(
         [npm_cmd, "run", "build"],

@@ -48,11 +48,11 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `"${pythonBin}" -m uvicorn docgraph.api.main:app --host 127.0.0.1 --port 8000`,
+      command: `"${pythonBin}" "${path.join(repoRoot, "scripts", "start_ci_backend.py")}"`,
       cwd: repoRoot,
-      url: "http://127.0.0.1:8000/api/health",
-      reuseExistingServer: true,
-      timeout: 60_000,
+      url: "http://127.0.0.1:8000/api/onboarding/status",
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
       env: {
         ...process.env,
         DOCGRAPH_REPO: defaultDemoRepo,

@@ -19,7 +19,9 @@ Large DITA repositories rely on cross-references (`<xref>`), content reuse (`@co
   - **Command & Terminology Changes**: Fixes `<keydef>` once, updates `<task>` `<codeph>` and active prose safely, preserves troubleshooting error examples, code-block variables (`<codeblock>`, `<varname>`, `<parmname>`, `<apiname>`), and screenshot `<image alt="...">`, and never auto-fixes `conref` consumers.
   - **Placement, Duplicate & Orphan Detection**: Validates `product`, `version`, and `audience`, blocks near-duplicates (`similarity > 0.85`) with `xref`/`conref` reuse suggestions, ranks top-2 candidate maps + `insert_after` topic, requires explicit approval before inserting `<topicref>`, and detects orphan topics.
   - **PR Safety**: Never commits directly to `main`; splits PRs at `<= 50` files (`part-1`, `part-2`, ...) and aborts on concurrent external edits (`ConcurrentEditError`).
-- **Four Interfaces**: Typer CLI (`docgraph`, 16 commands), stdio JSON-RPC 2.0 MCP server (`docgraph mcp`), FastAPI REST backend (`docgraph.api.main:app`, 43 routes), and an 11-page React + Vite + React Flow dashboard (`dashboard/`).
+- **Four Interfaces**: Typer CLI (`docgraph`, 16 commands), stdio JSON-RPC 2.0 MCP server (`docgraph mcp`), FastAPI REST backend (`docgraph.api.main:app`), and a 19-page React + Vite + React Flow dashboard (`dashboard/`).
+- **V3 Governance Modules**: Adds DITAVAL conditional profiling & `subjectScheme` taxonomy validation (`docgraph/ditaval/`), pixel-level Visual Diff (`docgraph/diff/`), confidence-gated Auto-Fix (`docgraph/autofix/`), topic comments/locks/presence Collaboration (`docgraph/collab/`), all-or-nothing Atomic Transactions & Snapshots (`docgraph/txn/`), offline SQLite FTS5 GraphRAG (`docgraph/rag/`), and Smart Review readability/staleness analysis (`docgraph/review/`).
+- **Documentation & 4K Video Tutorials**: Browse the complete 27-section [DocGraph Admin Guide & 4K Video Tutorials](https://whatisbilalupto.github.io/docgraph/) built with MkDocs Material (`docs-site/`).
 - **Local & Cloud LLM Agent (`docgraph/agent/`)**: Supports Ollama (default `llama3.1:8b`), LM Studio, vLLM, OpenAI, Anthropic, Google Gemini, or 100% offline **Rule-based** mode with automatic fallback when a local LLM is unreachable.
 - **V2 Governance, Refactoring & Automation**: AST-aware topic `split`/`merge`, GitHub/GitLab webhook PR bot, targeted DITA-OT HTML5/PDF builds, local semantic embeddings (`nomic-embed-text`), XLIFF 1.2/2.0 element-level translation impact, RBAC approval chains (`writer`/`lead`/`admin`), and multi-repo federation.
 
@@ -36,7 +38,7 @@ Large DITA repositories rely on cross-references (`<xref>`), content reuse (`@co
 | Localization Tracking | Out of scope in V1 | XLIFF 1.2/2.0 element-level invalidation (`translation_status`, `translation_impacts`) |
 | Governance & RBAC | Single human `approval=true` gate | `config/rbac.yaml` (`writer`/`lead`/`admin`), `>50`-file Lead+Admin chain, immutable `approvals` log |
 | Multi-Repository Support | Single repository | `config/repos.yaml` federation (`(repo, file_path, product, version)`), ordered multi-repo PR plans |
-| Dashboard UI | 6 pages | 11 pages (+ **Duplicates**, **Refactor**, **PR Bot**, **Multi-Repo**, **Translation**, Embeddings Settings) |
+| Dashboard UI | 6 pages | 19 pages (V2 + DITAVAL, Visual Diff, Auto-Fix, Collaboration, Atomic TXN, GraphRAG, Smart Review, Connect Repo) |
 
 ---
 
@@ -52,24 +54,13 @@ docgraph/
 │   ├── llm.yaml.example          # Default Ollama LLM configuration template (llama3.1:8b)
 │   ├── rbac.yaml                 # Role-based approval mapping (writer, lead, admin)
 │   └── repos.yaml                # Multi-repository federation registry template
-├── dashboard/                    # React 18 + Vite + React Flow (@xyflow/react) UI (11 pages)
+├── dashboard/                    # React 18 + Vite + React Flow (@xyflow/react) UI (19 pages)
 │   ├── package.json
 │   ├── vite.config.js            # Dev server on :5173 with /api -> :8000 proxy
 │   └── src/
 │       ├── App.jsx               # Navigation shell wrapped in ReactFlowProvider
 │       ├── api.js                # Fetch helpers for /api/*
-│       └── pages/
-│           ├── GraphExplorer.jsx # <=200-node paginated graph, 1/2-hop, node/edge panels
-│           ├── ChangesPage.jsx   # AI assistant, impact donut chart, RBAC approval chain, Preview/Approve
-│           ├── PlacementPage.jsx # .dita upload, semantic/lexical duplicate check, map insertion
-│           ├── DuplicatesPage.jsx# Semantic & lexical duplicate detection + one-click Merge draft
-│           ├── RefactorPage.jsx  # AST-aware Split & Merge topic workflows
-│           ├── BotPage.jsx       # PR Bot runs, DocGraph Impact checklist, approve/exclude
-│           ├── MultiRepoPage.jsx # Federated graph & dependency-ordered multi-repo PR planner
-│           ├── TranslationPage.jsx# XLIFF 1.2/2.0 element invalidation status & export
-│           ├── HealthPage.jsx    # Orphans, broken links, duplicates, unused keys, DITA-OT builds
-│           ├── ActivityLogPage.jsx
-│           └── SettingsPage.jsx  # LLM & Embeddings provider config + live connection test
+│       └── pages/                # 19 Workbench, Governance V2, V3 & Workspace pages
 ├── docgraph/
 │   ├── parser/                   # lxml DITA topic & map parser (dita_parser.py, models.py)
 │   ├── graph/                    # SQLite store, cycle-safe BFS traversal, V1->V2 migration (migrate.py)
@@ -99,14 +90,11 @@ docgraph/
 │   ├── terminology-dashboard-to-console.yaml
 │   ├── new-topic-example.yaml
 │   └── new-topic-install-k8s.dita
+├── docs-site/                    # MkDocs Material Admin Guide (27 sections + 27 4K MP4 tutorials)
 ├── scripts/
 │   └── generate_nimbusx_demo.py  # Programmatic generator for examples/nimbusx-demo/
-├── tests/                        # Phase 0–22 test suite (216+ tests)
-├── DEMO.md                       # Step-by-step V1 demo & video walkthrough
-├── V2_DEMO.md                    # Complete 7-demo V2 walkthrough
-├── MIGRATION_V1_TO_V2.md         # Step-by-step V1 -> V2 upgrade guide
-├── V2_ROADMAP.md                 # V2 capability specification (completed)
-├── V3_ROADMAP.md                 # Planned V3 capabilities
+├── tests/                        # Automated pytest suite (317 tests)
+├── DEMO.md                       # Step-by-step quick demo walkthrough
 ├── docker-compose.yml            # Optional Compose stack (api + dashboard + ollama)
 ├── pyproject.toml                # Python >=3.11 packaging & dependencies
 └── pytest.ini                    # Pytest configuration (testpaths = tests)
@@ -137,7 +125,7 @@ Verified against `pyproject.toml`, `dashboard/package.json`, and `docker-compose
 
 ### 1. Clone and Install Python Package
 ```powershell
-git clone https://github.com/mdbilal1988/docgraph.git
+git clone https://github.com/whatisbilalupto/docgraph.git
 cd docgraph
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -282,11 +270,11 @@ In a second terminal:
 cd dashboard
 npm run dev
 ```
-Open `http://localhost:5173` to use **Graph Explorer**, **Changes** (AI Change Assistant + impact donut chart + RBAC approval chain + PR preview/approval), **Placement**, **Duplicates**, **Refactor**, **PR Bot**, **Multi-Repo**, **Translation**, **Health** (+ DITA-OT build reports), **Activity Log**, and **Settings** (LLM & Embeddings provider configuration). See [V2_DEMO.md](V2_DEMO.md) for guided walkthroughs of all 7 V2 workflows.
+Open `http://localhost:5173` to use all 19 DocGraph Workbench, Governance & V2, V3 Governance, and Workspace pages. See [DEMO.md](DEMO.md) and the online [DocGraph Admin Guide & 4K Video Tutorials](https://whatisbilalupto.github.io/docgraph/) for step-by-step walkthroughs.
 
 ### Running Tests
 ```powershell
-# Run the full test suite (216+ tests across Phases 0–22)
+# Run the full test suite (317 tests)
 pytest -q
 
 # Run a specific phase
@@ -308,7 +296,7 @@ pytest -v tests/test_phase10_demo_data.py
 - **SQLite Indexes**: `GraphStore` (`docgraph/graph/store.py`) indexes `topics(file_path)`, `topics(product, version)`, `maps(product, version)`, `keys(key_name)`, and `edges(source|target|edge_type)`. Keep `.docgraph/docgraph.db` on fast local SSD storage (avoid network-mounted SQLite files under concurrent writes).
 - **Dashboard Graph Virtualization/Pagination**: `/api/graph` enforces `limit <= 200` (`offset` pagination) so repositories with 500+ topics render smoothly in `@xyflow/react` without browser memory spikes.
 - **PR Size Guardrails**: `create_pr_batches` (`docgraph/editor/git_pr.py`) splits large edits into batches of `<= 50` files (`part-1`, `part-2`, ...) and `EditSafetyGuard` (`docgraph/validator/safety.py`) aborts on concurrent disk modifications.
-- **V2 & V3 Roadmaps**: See [V2_ROADMAP.md](V2_ROADMAP.md) (delivered in V2), [MIGRATION_V1_TO_V2.md](MIGRATION_V1_TO_V2.md), and [V3_ROADMAP.md](V3_ROADMAP.md) for planned V3 capabilities (atomic multi-repo transactions, real-time collaborative editing, high-confidence AI auto-fix, visual DITA diff).
+- **V3 Capabilities & Admin Guide**: Atomic multi-repo transactions, real-time collaborative editing, confidence-gated AI auto-fix, visual DITA diff, DITAVAL conditional profiling, GraphRAG, and Smart Review are implemented and documented in the [DocGraph Admin Guide](https://whatisbilalupto.github.io/docgraph/).
 
 ---
 

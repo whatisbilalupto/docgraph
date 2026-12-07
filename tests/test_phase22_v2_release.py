@@ -137,11 +137,9 @@ def _snapshot_table_rows(conn: sqlite3.Connection, table: str) -> list[tuple[Any
 @pytest.mark.parametrize(
     "rel_path",
     [
-        "V2_DEMO.md",
-        "MIGRATION_V1_TO_V2.md",
-        "V3_ROADMAP.md",
         "README.md",
         "DEMO.md",
+        "docs-site/mkdocs.yml",
         "config/embeddings.yaml",
         "config/llm.yaml.example",
         "config/rbac.yaml",
@@ -151,19 +149,17 @@ def _snapshot_table_rows(conn: sqlite3.Connection, table: str) -> list[tuple[Any
     ],
 )
 def test_v2_deliverables_and_config_files_exist(rel_path: str) -> None:
-    """All required Phase 22 docs and V2 configuration files exist at repo root."""
-    assert (REPO_ROOT / rel_path).is_file(), f"Missing Phase 22 deliverable: {rel_path}"
+    """All required docs-site, root docs, and V2 configuration files exist."""
+    assert (REPO_ROOT / rel_path).is_file(), f"Missing deliverable: {rel_path}"
 
 
-def test_v2_demo_md_covers_all_7_demos_and_ollama_models() -> None:
-    """V2_DEMO.md documents all 7 V2 demos and local Ollama model pulls."""
-    content = (REPO_ROOT / "V2_DEMO.md").read_text(encoding="utf-8")
-    lower = content.lower()
-
-    assert "ollama pull nomic-embed-text" in content
-    assert "ollama pull llama3.1:8b" in content
-
-    demo_checks = {
+def test_docs_site_covers_v2_and_v3_workflows() -> None:
+    """Admin Guide covers Split/Merge, Bot, Build, Duplicates, Translation, RBAC, Federation, and V3 workflows."""
+    guide_root = REPO_ROOT / "docs-site" / "docs"
+    all_text = "\n".join(p.read_text(encoding="utf-8") for p in guide_root.rglob("*.md")).lower()
+    assert "ollama pull nomic-embed-text" in all_text
+    assert "ollama pull llama3.1:8b" in all_text
+    for label, keywords in {
         "Split/Merge": ("split", "merge"),
         "PR Bot": ("webhook", "bot"),
         "DITA-OT Build": ("dita-ot", "build"),
@@ -171,11 +167,8 @@ def test_v2_demo_md_covers_all_7_demos_and_ollama_models() -> None:
         "Translation Impact": ("translation", "xliff"),
         "RBAC": ("rbac", "approve"),
         "Federation": ("federation", "repos.yaml"),
-    }
-    for label, keywords in demo_checks.items():
-        assert all(kw in lower for kw in keywords), (
-            f"V2_DEMO.md missing coverage for demo '{label}' (expected keywords: {keywords})"
-        )
+    }.items():
+        assert all(kw in all_text for kw in keywords), f"docs-site missing '{label}'"
 
 
 def test_readme_contains_v1_vs_v2_comparison() -> None:
@@ -188,29 +181,12 @@ def test_readme_contains_v1_vs_v2_comparison() -> None:
     )
 
 
-def test_migration_v1_to_v2_md_covers_required_steps() -> None:
-    """MIGRATION_V1_TO_V2.md documents installation, migration, embeddings, RBAC, Bot, DITA-OT, and V1 compat."""
-    content = (REPO_ROOT / "MIGRATION_V1_TO_V2.md").read_text(encoding="utf-8")
-    lower = content.lower()
-    for marker in [
-        "pip install -e ",
-        "docgraph migrate --from v1",
-        "docgraph embed --reindex",
-    ]:
-        assert marker in content, f"MIGRATION_V1_TO_V2.md missing '{marker}'"
-
-    for keyword in ["rbac", "webhook", "dita-ot", "change.yaml"]:
-        assert keyword in lower, f"MIGRATION_V1_TO_V2.md missing topic '{keyword}'"
-
-
-def test_v3_roadmap_md_covers_required_initiatives() -> None:
-    """V3_ROADMAP.md covers atomic multi-repo transactions, collaborative editing, >0.95 AI auto-fix, and visual DITA diff."""
-    content = (REPO_ROOT / "V3_ROADMAP.md").read_text(encoding="utf-8")
-    lower = content.lower()
-    assert "atomic" in lower and "multi-repo" in lower
-    assert "collaborative" in lower and "real-time" in lower
-    assert "0.95" in content and "auto-fix" in lower
-    assert "visual diff" in lower and "dita" in lower
+def test_docs_site_covers_install_and_v3_capabilities() -> None:
+    """Admin Guide covers installation, RBAC, webhooks, DITA-OT, atomic TXN, collab, auto-fix, and visual diff."""
+    guide_root = REPO_ROOT / "docs-site" / "docs"
+    all_text = "\n".join(p.read_text(encoding="utf-8") for p in guide_root.rglob("*.md")).lower()
+    for marker in ["pip install", '-e ".[dev]"', "atomic", "collaborat", "auto-fix", "visual diff", "rbac", "webhook", "dita-ot"]:
+        assert marker in all_text, f"docs-site missing '{marker}'"
 
 
 # ---------------------------------------------------------------------------

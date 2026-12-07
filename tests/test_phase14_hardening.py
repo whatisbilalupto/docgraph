@@ -499,11 +499,10 @@ def test_delete_topic_blocked_if_referenced_and_allowed_if_unreferenced(tmp_path
     assert not unused.exists()
 
 
-def test_split_merge_stubs_and_v2_roadmap_exists() -> None:
-    """V2 split/merge stubs return structured proposals and V2_ROADMAP.md exists."""
+def test_split_merge_stubs_and_v2_docs_exist() -> None:
+    """V2 split/merge stubs return structured proposals and docs-site guide exists."""
     s = split_topic_stub("big-topic.dita", ["Part 1", "Part 2"])
     m = merge_topics_stub(["a.dita", "b.dita"], "Merged Topic")
     assert s.planned_for == "v2" and s.operation == "split"
     assert m.planned_for == "v2" and m.operation == "merge"
-    roadmap = REPO_ROOT / "V2_ROADMAP.md"
-    assert roadmap.is_file() and "V2" in roadmap.read_text(encoding="utf-8")
+    assert (REPO_ROOT / "docs-site" / "docs" / "fix-improve" / "09-refactor-without-breaking-links.md").is_file()

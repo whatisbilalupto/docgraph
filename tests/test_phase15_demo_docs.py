@@ -22,11 +22,11 @@ def _init_git(repo: Path) -> None:
 
 
 def test_final_deliverable_files_exist() -> None:
-    """README.md, DEMO.md, V2_ROADMAP.md, config/llm.yaml.example, and docker-compose.yml exist."""
+    """README.md, DEMO.md, docs-site, config/llm.yaml.example, and docker-compose.yml exist."""
     for rel in [
         "README.md",
         "DEMO.md",
-        "V2_ROADMAP.md",
+        "docs-site/mkdocs.yml",
         "config/llm.yaml.example",
         "docker-compose.yml",
     ]:

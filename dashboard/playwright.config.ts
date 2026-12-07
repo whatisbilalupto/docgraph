@@ -51,7 +51,7 @@ export default defineConfig({
       command: `"${pythonBin}" "${path.join(repoRoot, "scripts", "start_ci_backend.py")}"`,
       cwd: repoRoot,
       url: "http://127.0.0.1:8000/api/onboarding/status",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: true,
       timeout: 120_000,
       env: {
         ...process.env,

@@ -82,7 +82,7 @@ export default function OnboardingPage({ onNavigate }) {
   };
 
   const handleOpenPickerModal = () => {
-    loadBrowse(selectedFolder || "");
+    // Deliberate regression drill: silent no-op to prove CI catches Browse Folders bug
   };
 
   const handleClosePickerModal = () => {

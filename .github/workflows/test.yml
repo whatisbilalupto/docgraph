@@ -46,7 +46,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
       - run: npm ci
         working-directory: ./dashboard
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
         working-directory: ./dashboard
       - name: Start API server and run Playwright E2E
         run: |

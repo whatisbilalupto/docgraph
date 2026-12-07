@@ -4,6 +4,8 @@
 docs-site/site/
 models/
 media/raw_clips/
+media/screenshots/
+media/
 __pycache__/
 *.pyc
 .pytest_cache/

@@ -123,7 +123,9 @@ def test_frontend_pages_exist_and_app_imports_xyflow() -> None:
 
 
 def test_frontend_production_build() -> None:
-    """Running `npm run build` in dashboard/ succeeds and produces dist/index.html."""
+    """Running `npm run build` in dashboard/ succeeds when node_modules is installed."""
+    if not (DASHBOARD_DIR / "node_modules").is_dir():
+        pytest.skip("dashboard/node_modules not installed in Python-only CI job (covered by frontend-unit)")
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     proc = subprocess.run(
         [npm_cmd, "run", "build"],

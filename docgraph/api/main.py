@@ -9,12 +9,16 @@ from email.policy import default as email_default_policy
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+import subprocess
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 import httpx
 from lxml import etree
 import yaml
@@ -711,7 +715,7 @@ def create_app(
         return JSONResponse(status_code=200, content=result_dict)
 
     @app.get("/api/health")
-    def get_health() -> dict[str, Any]:
+    def get_health(include_duplicates: bool = Query(default=True)) -> dict[str, Any]:
         orphans_res = mcp_find_orphans(
             repo_path=resolved_repo,
             db_path=resolved_db,
@@ -727,27 +731,32 @@ def create_app(
                 if issue.code in _BROKEN_LINK_CODES
             ]
 
-            topics = store.get_topics()
             duplicates: list[dict[str, Any]] = []
-            for i in range(len(topics)):
-                t1 = topics[i]
-                text1 = f"{t1.get('title', '')} {t1.get('shortdesc', '')}".strip()
-                if not text1:
-                    continue
-                for j in range(i + 1, len(topics)):
-                    t2 = topics[j]
-                    text2 = f"{t2.get('title', '')} {t2.get('shortdesc', '')}".strip()
-                    if not text2:
-                        continue
-                    sim = compute_text_similarity(text1, text2)
-                    if sim > 0.85:
-                        duplicates.append(
-                            {
-                                "topic_a": t1.get("node_key") or t1.get("key"),
-                                "topic_b": t2.get("node_key") or t2.get("key"),
-                                "similarity": round(sim, 4),
-                            }
-                        )
+            if include_duplicates:
+                topics = store.get_topics()
+                prep = [
+                    (
+                        t.get("node_key") or t.get("key"),
+                        f"{t.get('title', '')} {t.get('shortdesc', '')}".strip().lower(),
+                    )
+                    for t in topics
+                ]
+                prep = [(k, txt, set(txt.split()), len(txt)) for k, txt in prep if txt]
+                for i in range(len(prep)):
+                    k1, text1, w1, l1 = prep[i]
+                    for j in range(i + 1, len(prep)):
+                        k2, text2, w2, l2 = prep[j]
+                        if not (w1 & w2) or (2.0 * min(l1, l2) / (l1 + l2)) < 0.5:
+                            continue
+                        sim = compute_text_similarity(text1, text2)
+                        if sim > 0.85:
+                            duplicates.append(
+                                {
+                                    "topic_a": k1,
+                                    "topic_b": k2,
+                                    "similarity": round(sim, 4),
+                                }
+                            )
 
             all_keys = store.get_keys()
             keyref_edges = store.get_edges(edge_type="KEYREFS")
@@ -2162,8 +2171,278 @@ def create_app(
             },
         }
 
+    def _resolve_local_dir(raw_path: str) -> Path:
+        candidate_raw = str(raw_path or "").strip()
+        if not candidate_raw:
+            raise HTTPException(status_code=400, detail="Select a folder first.")
+        if ".." in Path(candidate_raw).parts:
+            raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
+        p = Path(candidate_raw).expanduser()
+        if not p.is_absolute():
+            pkg_rel = (_pkg_root / p).resolve()
+            repo_rel = (resolved_repo / p).resolve()
+            p = pkg_rel if pkg_rel.exists() else repo_rel
+        else:
+            p = p.resolve()
+        if p.exists() and p.is_file():
+            raise HTTPException(status_code=400, detail=f"Path points to a file, not a folder: {candidate_raw}")
+        if not p.exists() or not p.is_dir():
+            raise HTTPException(status_code=400, detail=f"Folder does not exist: {candidate_raw}")
+        return p
+
+    def _redact_remote_urls(text: str) -> str:
+        return re.sub(r"(?:https?|git|ssh|file)://[^\s'\"]+|git@[^\s'\"]+", "<redacted-url>", text or "")
+
+    def _normalize_remote_url(provider: str, raw_url: str) -> str:
+        text = str(raw_url or "").strip()
+        if not text:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Enter a {provider.capitalize()} repository URL or owner/repo, or choose Open from local.",
+            )
+        if text.startswith("-") or any(ch.isspace() for ch in text):
+            raise HTTPException(status_code=400, detail="Invalid repository URL.")
+
+        lower = text.lower()
+        for forbidden_scheme in ("git://", "ssh://", "file://", "http://"):
+            if lower.startswith(forbidden_scheme):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Unsupported repository transport. Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: are allowed.",
+                )
+
+        if re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", text):
+            if ".." in text.split("/"):
+                raise HTTPException(status_code=400, detail="Invalid repository URL.")
+            host = "github.com" if provider == "github" else "gitlab.com"
+            slug = text[:-4] if text.endswith(".git") else text
+            return f"https://{host}/{slug}.git"
+
+        if lower.startswith("https://"):
+            parsed = urlsplit(text)
+            if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Repository URL must not embed credentials or tokens.",
+                )
+            hostname = (parsed.hostname or "").lower()
+            if hostname not in {"github.com", "gitlab.com"} or parsed.port is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only github.com and gitlab.com repository URLs are allowed.",
+                )
+            if parsed.query or parsed.fragment:
+                raise HTTPException(status_code=400, detail="Invalid repository URL.")
+            parts = [part for part in parsed.path.split("/") if part]
+            if (
+                len(parts) < 2
+                or ".." in parts
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts)
+            ):
+                raise HTTPException(status_code=400, detail="Invalid repository path in URL.")
+            slug = "/".join(parts)
+            slug = slug[:-4] if slug.endswith(".git") else slug
+            return f"https://{hostname}/{slug}.git"
+
+        ssh_match = re.fullmatch(
+            r"git@(github\.com|gitlab\.com):([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+?)(?:\.git)?",
+            text,
+        )
+        if ssh_match:
+            ssh_host, ssh_path = ssh_match.groups()
+            if ".." in ssh_path.split("/"):
+                raise HTTPException(status_code=400, detail="Invalid repository path in URL.")
+            return f"git@{ssh_host}:{ssh_path}.git"
+
+        raise HTTPException(
+            status_code=400,
+            detail="Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: URLs (or owner/repo) are allowed.",
+        )
+
+    @app.get("/api/onboarding/browse")
+    def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
+        raw = str(path or "").strip()
+        if raw:
+            if ".." in Path(raw).parts:
+                raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
+            p = Path(raw).expanduser()
+            target = p.resolve() if p.is_absolute() else (_pkg_root / p).resolve()
+            if not target.exists() or not target.is_dir():
+                target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+        else:
+            target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+
+        entries: list[dict[str, Any]] = []
+        try:
+            children = sorted(
+                (
+                    c
+                    for c in target.iterdir()
+                    if c.is_dir()
+                    and not c.name.startswith(".")
+                    and c.name not in {"node_modules", "$RECYCLE.BIN", "System Volume Information"}
+                ),
+                key=lambda c: c.name.lower(),
+            )
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"Cannot read directory {target}: {exc}") from exc
+
+        for child in children[:120]:
+            try:
+                dita_count = sum(
+                    1
+                    for f in child.iterdir()
+                    if f.is_file() and f.suffix.lower() in {".dita", ".ditamap", ".bookmap"}
+                )
+                has_git = (child / ".git").exists()
+            except OSError:
+                dita_count = 0
+                has_git = False
+            entries.append(
+                {
+                    "name": child.name,
+                    "path": str(child),
+                    "has_git": has_git,
+                    "dita_count": dita_count,
+                }
+            )
+        parent = str(target.parent) if target.parent != target else None
+        drives: list[str] = []
+        if os.name == "nt":
+            for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                drive = f"{letter}:\\"
+                if Path(drive).exists():
+                    drives.append(drive)
+        return {
+            "current_path": str(target),
+            "parent_path": parent,
+            "workspace_root": str(_pkg_root),
+            "drives": drives,
+            "entries": entries,
+        }
+
+    async def _connect_with_payload(payload: Any) -> dict[str, Any]:
+        nonlocal resolved_repo, resolved_db
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+
+        provider = str(payload.get("provider") or "local").strip().lower()
+        if provider not in {"local", "github", "gitlab"}:
+            raise HTTPException(status_code=400, detail=f"Unsupported provider: {provider}")
+
+        local_path_raw = str(payload.get("local_path") or "").strip()
+        repo_url_raw = str(payload.get("repo_url") or "").strip()
+        branch_name = str(payload.get("branch") or "main").strip() or "main"
+        docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
+
+        repo_slug = ""
+        if provider == "local":
+            chosen_root = _resolve_local_dir(local_path_raw)
+            repo_url_raw = ""
+        else:
+            normalized_url = _normalize_remote_url(provider, repo_url_raw)
+            repo_slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", normalized_url.rstrip("/").split("/")[-1].removesuffix(".git")).strip("-") or "repo"
+            imports_base = (_pkg_root / ".docgraph" / "imported" / provider).resolve()
+            imports_base.mkdir(parents=True, exist_ok=True)
+            dest_dir = imports_base / repo_slug
+            if not (dest_dir / ".git").exists():
+                if dest_dir.exists() and any(dest_dir.iterdir()):
+                    raise HTTPException(status_code=400, detail=f"Target directory already exists and is not empty: {dest_dir}")
+                env = os.environ.copy()
+                env["GIT_TERMINAL_PROMPT"] = "0"
+                cmd = ["git", "clone", "--depth", "1"]
+                if branch_name and not branch_name.startswith("-"):
+                    cmd.extend(["--branch", branch_name])
+                cmd.extend(["--", normalized_url, str(dest_dir)])
+                try:
+                    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+                except subprocess.TimeoutExpired as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Timed out cloning {provider.capitalize()} repository '{repo_slug}' after 30s.",
+                    ) from exc
+                if proc.returncode != 0:
+                    err_msg = (proc.stderr or proc.stdout or "git clone failed").strip().splitlines()[-1]
+                    safe_err = _redact_remote_urls(err_msg)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Failed to connect {provider.capitalize()} repo '{repo_slug}': {safe_err}",
+                    )
+            chosen_root = dest_dir
+            repo_url_raw = ""
+
+        target_dir = chosen_root
+        if docs_sub and docs_sub not in {".", "docs"}:
+            sub_candidate = (chosen_root / docs_sub).resolve()
+            if sub_candidate.is_relative_to(chosen_root.resolve()) and sub_candidate.is_dir():
+                target_dir = sub_candidate
+
+        has_dita_files = any(
+            p.is_file() and p.suffix.lower() in {".dita", ".ditamap", ".bookmap"}
+            for p in target_dir.rglob("*")
+            if ".git" not in p.parts and "node_modules" not in p.parts
+        )
+        if not has_dita_files:
+            return {
+                "connected": False,
+                "empty_dita": True,
+                "warning": f"No DITA files found in {target_dir}. Choose a folder containing .dita or .ditamap files.",
+                "provider": provider,
+                "repo_url": repo_url_raw,
+                "repo_path": str(target_dir),
+                "db_path": str(resolved_db),
+                "files_scanned": 0,
+                "topics_count": 0,
+                "maps_count": 0,
+                "edges_count": 0,
+            }
+
+        next_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+        summary = await run_in_threadpool(index_repo, target_dir, db_path=next_db)
+        resolved_repo = target_dir
+        resolved_db = next_db
+        summary_dict = asdict(summary)
+        _record_activity(
+            resolved_db,
+            action="connect_repo",
+            change_id=provider.upper(),
+            actor=str(payload.get("actor") or "human"),
+            approved=True,
+            ai_suggestion=f"Connected {provider} workspace ({summary.topics_count} topics, {summary.maps_count} maps)",
+            details={"provider": provider, "repo_path": str(target_dir), "repo_slug": repo_slug, **summary_dict},
+        )
+        return {
+            "connected": True,
+            "empty_dita": False,
+            "warning": "",
+            "provider": provider,
+            "repo_url": repo_url_raw,
+            "repo_path": str(target_dir),
+            "db_path": str(resolved_db),
+            **summary_dict,
+        }
+
+    @app.post("/api/connect")
+    async def post_connect_alias(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=422, detail="Request body must be valid JSON.")
+        if not isinstance(body, dict) or not body:
+            raise HTTPException(status_code=422, detail="Request body cannot be empty; provide local_path or repo_url.")
+        return await _connect_with_payload(body)
+
+    @app.post("/api/onboarding/connect")
+    async def post_onboarding_connect(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        return await _connect_with_payload(payload)
+
     @app.post("/api/repo/index")
     async def post_repo_index(request: Request) -> dict[str, Any]:
+        nonlocal resolved_repo, resolved_db
         try:
             payload = await request.json()
         except Exception:
@@ -2171,12 +2450,24 @@ def create_app(
         if not isinstance(payload, dict):
             payload = {}
         target_dir = resolved_repo
+        local_override = str(payload.get("local_path") or "").strip()
+        repo_sel = str(payload.get("repo") or "").strip()
+        if local_override:
+            target_dir = _resolve_local_dir(local_override)
+            resolved_repo = target_dir
+            resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+        elif repo_sel and repo_sel not in {"active-workspace"}:
+            candidate_repo = (_pkg_root / repo_sel).resolve() if not Path(repo_sel).is_absolute() else Path(repo_sel).resolve()
+            if candidate_repo.is_dir():
+                target_dir = candidate_repo
+                resolved_repo = target_dir
+                resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
         docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
         if docs_sub and docs_sub not in {".", "docs"}:
-            candidate = (resolved_repo / docs_sub).resolve()
-            if candidate.is_relative_to(resolved_repo.resolve()) and candidate.is_dir():
+            candidate = (target_dir / docs_sub).resolve()
+            if candidate.is_relative_to(target_dir.resolve()) and candidate.is_dir():
                 target_dir = candidate
-        summary = index_repo(target_dir, db_path=resolved_db)
+        summary = await run_in_threadpool(index_repo, target_dir, db_path=resolved_db)
         summary_dict = asdict(summary)
         _record_activity(
             resolved_db,
@@ -2792,7 +3083,7 @@ def create_app(
                 force_like = bool(payload.get("force_like", False))
         except Exception:
             pass
-        res = build_rag_index(resolved_repo, resolved_db, force_like=force_like)
+        res = await run_in_threadpool(build_rag_index, resolved_repo, resolved_db, force_like=force_like)
         return JSONResponse(status_code=200, content=res)
 
     @app.get("/api/rag/search")

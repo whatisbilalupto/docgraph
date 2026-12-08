@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiGet, apiPostJson } from "../api.js";
 
 export default function OnboardingPage({ onNavigate }) {
   const [providerMode, setProviderMode] = useState("local");
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [repoUrl, setRepoUrl] = useState("");
+  const [selectedFolder, setSelectedFolder] = useState("");
   const [repoSearch, setRepoSearch] = useState("");
   const [selectedRepo, setSelectedRepo] = useState("active-workspace");
   const [branch, setBranch] = useState("main");
@@ -15,27 +18,181 @@ export default function OnboardingPage({ onNavigate }) {
   const [showSecondRepo, setShowSecondRepo] = useState(false);
   const [enableEmbeddings, setEnableEmbeddings] = useState(true);
 
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseLoading, setBrowseLoading] = useState(false);
+  const [browseData, setBrowseData] = useState(null);
+  const [highlightedFolder, setHighlightedFolder] = useState("");
+
   const [status, setStatus] = useState(null);
+  const [connecting, setConnecting] = useState(false);
   const [indexing, setIndexing] = useState(false);
   const [indexResult, setIndexResult] = useState(null);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState(null);
+
+  const repoUrlInputRef = useRef(null);
+  const folderInputRef = useRef(null);
+  const browseReqIdRef = useRef(0);
+  const connectingRef = useRef(false);
+
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    if (type === "error") {
+      setError(message);
+    } else if (type === "warning") {
+      setError(message);
+    } else {
+      setError("");
+    }
+  };
 
   useEffect(() => {
     apiGet("/onboarding/status")
-      .then((res) => setStatus(res))
-      .catch(() => {});
+      .then((res) => {
+        setStatus(res);
+        if (res?.repo_path) {
+          setSelectedFolder((prev) => prev || res.repo_path);
+        }
+      })
+      .catch((err) => {
+        showToast("error", err?.message || "Failed to load workspace onboarding status.");
+      });
   }, []);
+
+  const loadBrowse = async (targetPath = "") => {
+    const reqId = ++browseReqIdRef.current;
+    setBrowseLoading(true);
+    try {
+      const startPath = String(targetPath ?? "").trim();
+      const data = await apiGet(
+        "/onboarding/browse",
+        startPath ? { path: startPath } : {}
+      );
+      if (reqId !== browseReqIdRef.current) return;
+      setBrowseData(data);
+      setHighlightedFolder("");
+      setBrowseOpen(true);
+    } catch (err) {
+      if (reqId !== browseReqIdRef.current) return;
+      showToast("error", err?.message || "Failed to browse local folders.");
+    } finally {
+      if (reqId === browseReqIdRef.current) {
+        setBrowseLoading(false);
+      }
+    }
+  };
+
+  const handleOpenPickerModal = () => {
+    loadBrowse(selectedFolder || "");
+  };
+
+  const handleClosePickerModal = () => {
+    browseReqIdRef.current += 1;
+    setBrowseLoading(false);
+    setBrowseOpen(false);
+    setHighlightedFolder("");
+  };
+
+  const handleSelectProvider = (mode) => {
+    setProviderMode(mode);
+    setPanelOpen(true);
+    setError("");
+    if (mode === "local") {
+      setTimeout(() => folderInputRef.current?.focus(), 60);
+    } else {
+      setTimeout(() => repoUrlInputRef.current?.focus(), 60);
+    }
+  };
+
+  const handleConnect = async ({ forceLocal = false, overrideLocalPath = "" } = {}) => {
+    if (connectingRef.current) return;
+    const pathToOpen = String(overrideLocalPath || selectedFolder).trim();
+    const isLocalFlow = providerMode === "local" || forceLocal || Boolean(overrideLocalPath);
+    if (isLocalFlow && !pathToOpen) {
+      showToast("error", "Select a folder first — enter a local path or click Browse Folders.");
+      folderInputRef.current?.focus();
+      return;
+    }
+    if (!isLocalFlow && !repoUrl.trim()) {
+      showToast(
+        "error",
+        `Enter a ${providerMode === "gitlab" ? "GitLab" : "GitHub"} repository URL (or owner/repo), or click Open from local.`
+      );
+      repoUrlInputRef.current?.focus();
+      return;
+    }
+
+    connectingRef.current = true;
+    if (isLocalFlow) {
+      setSelectedFolder(pathToOpen);
+      setBrowseOpen(false);
+      setHighlightedFolder("");
+      showToast("info", `Selected ${pathToOpen} — indexing...`);
+    }
+
+    setConnecting(true);
+    setError("");
+    try {
+      const res = await apiPostJson("/onboarding/connect", {
+        provider: isLocalFlow ? "local" : providerMode,
+        local_path: isLocalFlow ? pathToOpen : "",
+        repo_url: isLocalFlow ? "" : repoUrl.trim(),
+        branch: branch.trim() || "main",
+        docs_folder: docsFolder,
+      });
+
+      if (res?.empty_dita || res?.connected === false) {
+        setIndexResult(res);
+        showToast(
+          "warning",
+          res?.warning || `No DITA files found in ${pathToOpen}. Choose a folder containing .dita or .ditamap files.`
+        );
+        return;
+      }
+
+      setIndexResult(res);
+      if (res?.repo_path) {
+        setSelectedFolder(res.repo_path);
+        setSelectedRepo("active-workspace");
+      }
+      const updated = await apiGet("/onboarding/status").catch(() => null);
+      if (updated) setStatus(updated);
+      showToast(
+        "success",
+        `Connected ${res.provider?.toUpperCase() || "LOCAL"} (${res.topics_count ?? 0} topics, ${res.maps_count ?? 0} maps)`
+      );
+    } catch (err) {
+      showToast("error", err?.message || "Failed to connect repository.");
+    } finally {
+      connectingRef.current = false;
+      setConnecting(false);
+    }
+  };
+
+  const handleConfirmBrowseSelection = (explicitFolder = "") => {
+    if (connectingRef.current) return;
+    const chosen = String(
+      explicitFolder || highlightedFolder || browseData?.current_path || ""
+    ).trim();
+    if (!chosen) {
+      showToast("error", "Select a folder before clicking Open This Folder.");
+      return;
+    }
+    handleConnect({ forceLocal: true, overrideLocalPath: chosen });
+  };
 
   const repoChoices = [
     {
       id: "active-workspace",
       label: status?.repo_path || "examples/nimbusx-demo",
       meta: `${status?.stats?.topics ?? 0} topics · ${status?.stats?.maps ?? 0} maps`,
+      pathValue: status?.repo_path || "examples/nimbusx-demo",
     },
     {
-      id: "docs-components",
+      id: "examples/federation-demo/docs-components",
       label: "examples/federation-demo/docs-components",
       meta: "Shared DITA components",
+      pathValue: "examples/federation-demo/docs-components",
     },
   ].filter(
     (r) =>
@@ -47,9 +204,14 @@ export default function OnboardingPage({ onNavigate }) {
     setIndexing(true);
     setError("");
     try {
+      const chosen = repoChoices.find((r) => r.id === selectedRepo);
       const res = await apiPostJson("/repo/index", {
         provider: providerMode,
         repo: selectedRepo,
+        local_path:
+          selectedRepo === "active-workspace"
+            ? selectedFolder
+            : chosen?.pathValue || selectedRepo,
         branch,
         docs_folder: docsFolder,
         enable_pr_bot: enableBot,
@@ -60,25 +222,217 @@ export default function OnboardingPage({ onNavigate }) {
         enable_embeddings: enableEmbeddings,
       });
       setIndexResult(res);
+      if (res?.repo_path) {
+        setSelectedFolder(res.repo_path);
+      }
       const updated = await apiGet("/onboarding/status").catch(() => null);
       if (updated) setStatus(updated);
+      showToast(
+        "success",
+        `Indexed ${res.topics_count ?? 0} topics and ${res.maps_count ?? 0} maps.`
+      );
     } catch (err) {
-      setError(err.message || "Indexing failed");
+      showToast("error", err?.message || "Indexing failed");
     } finally {
       setIndexing(false);
     }
   };
 
+  const providerLabel =
+    providerMode === "github"
+      ? "GitHub Repository"
+      : providerMode === "gitlab"
+      ? "GitLab Repository"
+      : "Local DITA Folder";
+
+  const activeModalFolder = highlightedFolder || browseData?.current_path || "";
+
   return (
     <div className="max-w-5xl mx-auto space-y-5">
+      {toast && (
+        <div
+          role={toast.type === "error" || toast.type === "warning" ? "alert" : "status"}
+          className={`fixed bottom-5 right-5 z-[60] max-w-md px-4 py-3 rounded-lg shadow-lg border flex items-start gap-2.5 text-xs ${
+            toast.type === "error" || toast.type === "warning"
+              ? "border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg"
+              : toast.type === "info"
+              ? "border-primary/40 bg-surface text-on-surface"
+              : "border-status-active/40 bg-surface text-on-surface"
+          }`}
+        >
+          <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5">
+            {toast.type === "error" || toast.type === "warning"
+              ? "warning"
+              : toast.type === "info"
+              ? "sync"
+              : "check_circle"}
+          </span>
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+            className="text-on-surface-subtle hover:text-on-surface"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {error && (
-        <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">
+        <div
+          role="alert"
+          className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs"
+        >
           {error}
         </div>
       )}
 
+      {/* Folder Browser Modal */}
+      {browseOpen && browseData && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select Local Folder"
+          data-testid="local-folder-browser"
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-2xl rounded-lg border border-outline bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+            <div className="px-4 py-3 border-b border-outline flex items-center justify-between gap-2 bg-surface-container">
+              <div>
+                <h3 className="text-sm font-semibold text-on-surface">
+                  Select Local Folder
+                </h3>
+                <p className="text-[11px] text-on-surface-subtle">
+                  Click a folder to highlight it, or double-click / click Open This Folder to select and index.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close folder browser"
+                onClick={handleClosePickerModal}
+                className="dg-btn px-2 py-1 text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="px-4 py-2.5 border-b border-outline bg-surface flex flex-wrap items-center gap-2">
+              {browseData.parent_path && (
+                <button
+                  type="button"
+                  onClick={() => loadBrowse(browseData.parent_path)}
+                  className="dg-btn px-2.5 py-1 text-xs"
+                >
+                  Up One Level
+                </button>
+              )}
+              {browseData.workspace_root && (
+                <button
+                  type="button"
+                  onClick={() => loadBrowse(browseData.workspace_root)}
+                  className="dg-btn px-2.5 py-1 text-xs"
+                >
+                  Workspace Root
+                </button>
+              )}
+              {(browseData.drives || []).map((drv) => (
+                <button
+                  key={drv}
+                  type="button"
+                  onClick={() => loadBrowse(drv)}
+                  className="dg-btn px-2 py-1 text-[11px] font-mono"
+                >
+                  {drv}
+                </button>
+              ))}
+            </div>
+
+            <div className="px-4 py-2 border-b border-outline bg-surface-container/60 text-xs font-mono text-on-surface-muted truncate">
+              Folder: {browseData.current_path}
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-outline">
+              {(browseData.entries || []).length === 0 ? (
+                <div className="p-4 text-xs text-on-surface-subtle">
+                  No subfolders inside this directory.
+                </div>
+              ) : (
+                browseData.entries.map((entry) => {
+                  const isHighlighted = highlightedFolder === entry.path;
+                  return (
+                    <div
+                      key={entry.path}
+                      onClick={() => setHighlightedFolder(entry.path)}
+                      onDoubleClick={() => handleConfirmBrowseSelection(entry.path)}
+                      className={`flex items-center justify-between gap-2 px-4 py-2 text-xs cursor-pointer transition-colors ${
+                        isHighlighted
+                          ? "bg-primary-container/60 text-on-surface ring-1 ring-inset ring-primary"
+                          : "hover:bg-surface-container text-on-surface"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1 font-mono">
+                        <span className="material-symbols-outlined text-[16px] text-primary shrink-0">
+                          folder
+                        </span>
+                        <span className="truncate font-medium">{entry.name}</span>
+                        {entry.has_git && (
+                          <span className="px-1.5 py-0.5 rounded bg-surface-container-high text-[10px] text-on-surface-subtle">
+                            git
+                          </span>
+                        )}
+                        {entry.dita_count > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-primary-container text-[10px] text-primary">
+                            {entry.dita_count} dita
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            loadBrowse(entry.path);
+                          }}
+                          className="dg-btn px-2 py-0.5 text-[11px]"
+                        >
+                          Open &gt;
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-4 py-3 border-t border-outline bg-surface-container flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[11px] font-mono text-on-surface-muted truncate flex-1">
+                Selected: {activeModalFolder}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleClosePickerModal}
+                  className="dg-btn"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={connecting}
+                  onClick={() => handleConfirmBrowseSelection("")}
+                  className="dg-btn-primary"
+                >
+                  Open This Folder
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 0A. Welcome */}
-      <section className="dg-card">
+      <section className="dg-card space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-primary">
@@ -100,7 +454,8 @@ export default function OnboardingPage({ onNavigate }) {
               <button
                 key={btn.id}
                 type="button"
-                onClick={() => setProviderMode(btn.id)}
+                data-provider-btn={btn.id}
+                onClick={() => handleSelectProvider(btn.id)}
                 className={providerMode === btn.id ? "dg-btn-primary" : "dg-btn"}
               >
                 <span className="material-symbols-outlined text-[15px]">{btn.icon}</span>
@@ -109,6 +464,118 @@ export default function OnboardingPage({ onNavigate }) {
             ))}
           </div>
         </div>
+
+        {panelOpen && (
+          <div
+            data-testid="provider-connect-panel"
+            className="p-4 rounded border border-outline bg-surface-container space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-on-surface">{providerLabel} Setup</div>
+              <button
+                type="button"
+                onClick={() => setPanelOpen(false)}
+                className="text-[11px] text-on-surface-subtle hover:text-on-surface"
+              >
+                Hide
+              </button>
+            </div>
+
+            {providerMode === "github" || providerMode === "gitlab" ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block sm:col-span-2">
+                    <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+                      {providerMode === "gitlab"
+                        ? "GitLab Repository URL or group/repo"
+                        : "GitHub Repository URL or owner/repo"}
+                    </span>
+                    <input
+                      ref={repoUrlInputRef}
+                      type="text"
+                      value={repoUrl}
+                      onChange={(e) => setRepoUrl(e.target.value)}
+                      placeholder={
+                        providerMode === "gitlab"
+                          ? "https://gitlab.com/org/dita-docs.git"
+                          : "https://github.com/whatisbilalupto/docgraph.git"
+                      }
+                      className="dg-input font-mono w-full"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+                      Branch
+                    </span>
+                    <input
+                      type="text"
+                      value={branch}
+                      onChange={(e) => setBranch(e.target.value)}
+                      placeholder="main"
+                      className="dg-input font-mono w-full"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={connecting}
+                    onClick={() => handleConnect({ forceLocal: false })}
+                    className="dg-btn-primary"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">cloud_download</span>
+                    {connecting ? "Connecting..." : "Clone & Open"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={browseLoading || connecting}
+                    onClick={handleOpenPickerModal}
+                    className="dg-btn"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">folder_open</span>
+                    {browseLoading ? "Loading Folders..." : "Open from local"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="block flex-1 min-w-[240px]">
+                    <span className="text-[11px] font-medium text-on-surface-muted block mb-1">
+                      Local Folder Path
+                    </span>
+                    <input
+                      ref={folderInputRef}
+                      type="text"
+                      value={selectedFolder}
+                      onChange={(e) => setSelectedFolder(e.target.value)}
+                      placeholder="examples/nimbusx-demo or D:\path\to\dita-docs"
+                      className="dg-input font-mono w-full"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={connecting}
+                    onClick={() => handleConnect({ forceLocal: true })}
+                    className="dg-btn-primary"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">folder_open</span>
+                    {connecting ? "Opening..." : "Open Local Folder"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={browseLoading}
+                    onClick={handleOpenPickerModal}
+                    className="dg-btn"
+                  >
+                    {browseLoading ? "Opening..." : "Browse Folders"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* 0B. Select Repository & Capabilities */}
@@ -130,28 +597,41 @@ export default function OnboardingPage({ onNavigate }) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {repoChoices.map((repo) => (
-            <label
+            <div
               key={repo.id}
-              className={`flex items-start gap-2.5 p-3 rounded border cursor-pointer transition-colors ${
+              className={`flex items-start justify-between gap-2.5 p-3 rounded border transition-colors ${
                 selectedRepo === repo.id
                   ? "border-primary bg-primary-container/40"
                   : "border-outline bg-surface-container hover:bg-surface-container-high"
               }`}
             >
-              <input
-                type="radio"
-                name="repoChoice"
-                checked={selectedRepo === repo.id}
-                onChange={() => setSelectedRepo(repo.id)}
-                className="mt-0.5 text-primary focus:ring-primary"
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-mono font-medium text-on-surface truncate">
-                  {repo.label}
+              <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+                <input
+                  type="radio"
+                  name="repoChoice"
+                  checked={selectedRepo === repo.id}
+                  onChange={() => setSelectedRepo(repo.id)}
+                  className="mt-0.5 text-primary focus:ring-primary"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-mono font-medium text-on-surface truncate">
+                    {repo.label}
+                  </div>
+                  <div className="text-[11px] text-on-surface-subtle mt-0.5">{repo.meta}</div>
                 </div>
-                <div className="text-[11px] text-on-surface-subtle mt-0.5">{repo.meta}</div>
-              </div>
-            </label>
+              </label>
+              <button
+                type="button"
+                disabled={connecting}
+                onClick={() => {
+                  setSelectedRepo(repo.id);
+                  handleConnect({ forceLocal: true, overrideLocalPath: repo.pathValue });
+                }}
+                className="dg-btn px-2 py-1 text-[11px] shrink-0"
+              >
+                Open
+              </button>
+            </div>
           ))}
         </div>
 
@@ -277,8 +757,10 @@ export default function OnboardingPage({ onNavigate }) {
         <section className="dg-card">
           <h2 className="text-sm font-semibold text-on-surface">0C. Indexing Progress</h2>
           <p className="text-xs text-on-surface-muted mt-1">
-            {indexing
+            {indexing || connecting
               ? "Parsing DITA topics, maps, xrefs, conrefs, and keyrefs..."
+              : indexResult?.empty_dita
+              ? indexResult.warning || "Selected folder contains 0 DITA topics/maps."
               : indexResult
               ? `Completed full index (${indexResult.files_scanned} files scanned).`
               : status?.indexed
@@ -288,8 +770,10 @@ export default function OnboardingPage({ onNavigate }) {
           <div className="mt-3 h-2 rounded-full bg-surface-container-high overflow-hidden">
             <div
               className={`h-full transition-all ${
-                indexing
+                indexing || connecting
                   ? "w-2/3 bg-primary animate-pulse"
+                  : indexResult?.empty_dita
+                  ? "w-1/4 bg-status-deprecated"
                   : indexResult || status?.indexed
                   ? "w-full bg-status-active"
                   : "w-1/6 bg-outline-variant"

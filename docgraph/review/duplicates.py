@@ -24,18 +24,26 @@ def find_review_duplicates(
             texts.append((rel, prose))
 
     duplicates: list[dict[str, Any]] = []
+    thr = float(threshold)
     for i in range(len(texts)):
         fp_a, text_a = texts[i]
+        la = len(text_a)
         for j in range(i + 1, len(texts)):
             fp_b, text_b = texts[j]
-            sim = round(difflib.SequenceMatcher(None, text_a, text_b).ratio(), 4)
-            if sim >= float(threshold):
+            lb = len(text_b)
+            if la + lb == 0 or (2.0 * min(la, lb) / (la + lb)) < thr:
+                continue
+            sm = difflib.SequenceMatcher(None, text_a, text_b)
+            if sm.quick_ratio() < thr:
+                continue
+            sim = round(sm.ratio(), 4)
+            if sim >= thr:
                 duplicates.append(
                     {
                         "topic_a": fp_a,
                         "topic_b": fp_b,
                         "similarity": sim,
-                        "threshold": float(threshold),
+                        "threshold": thr,
                     }
                 )
 

@@ -26,7 +26,10 @@ export default function RagPage() {
   };
 
   const handleSearch = async () => {
-    if (!query.trim()) return;
+    if (!query.trim()) {
+      setError("Enter a search query first.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -46,7 +49,10 @@ export default function RagPage() {
 
   const handleAsk = async (e) => {
     e.preventDefault();
-    if (!query.trim()) return;
+    if (!query.trim()) {
+      setError("Enter a question first.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -92,7 +98,10 @@ export default function RagPage() {
       </div>
 
       {error && (
-        <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div
+          role="alert"
+          className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
           {error}
         </div>
       )}
@@ -135,14 +144,14 @@ export default function RagPage() {
           <button
             type="button"
             onClick={handleSearch}
-            disabled={busy || !query.trim()}
+            disabled={busy}
             className="px-3.5 py-2 rounded border border-border-hairline bg-white text-xs font-medium hover:bg-slate-50 disabled:opacity-50"
           >
             Search Graph
           </button>
           <button
             type="submit"
-            disabled={busy || !query.trim()}
+            disabled={busy}
             className="px-3.5 py-2 rounded bg-primary text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
           >
             Ask Grounded Question

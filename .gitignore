@@ -5,7 +5,12 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+pytest.xml
 .coverage
+dashboard/coverage/
+dashboard/playwright-report/
+dashboard/test-results/
+tests/fixtures/generated/
 dist/
 build/
 *.egg-info/

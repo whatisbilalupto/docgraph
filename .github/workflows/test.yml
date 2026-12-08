@@ -1,0 +1,76 @@
+name: DocGraph Full Tests
+on: [push, pull_request]
+jobs:
+  backend:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements.txt
+      - run: pytest -q --junitxml=pytest.xml
+  frontend-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+        working-directory: ./dashboard
+      - run: npm run test -- --coverage
+        working-directory: ./dashboard
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend-unit]
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      PLAYWRIGHT_WORKERS: 1
+      DOCGRAPH_REPO: examples/nimbusx-demo
+      DOCGRAPH_REPOS_CONFIG: examples/federation-demo/repos.yaml
+      DITA_OT_MOCK: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
+      - run: npm ci
+        working-directory: ./dashboard
+      - run: npx playwright install chromium
+        working-directory: ./dashboard
+      - name: Start API server and run Playwright E2E
+        run: |
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
+          python -m uvicorn docgraph.api.main:app --port 8000 >/tmp/uvicorn.log 2>&1 &
+          API_PID=$!
+          trap "kill $API_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/api/health >/dev/null; then
+              echo "API is ready"
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -sf http://localhost:8000/api/health >/dev/null; then
+            echo "API failed health check"
+            cat /tmp/uvicorn.log || true
+            exit 1
+          fi
+          cd dashboard
+          npx playwright test --workers=1 --reporter=line
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: dashboard/playwright-report/
+          if-no-files-found: ignore

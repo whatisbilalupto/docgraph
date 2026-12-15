@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiGet, apiPostJson } from "../api.js";
+import { apiGet, apiPostJson, docgraphClient } from "../api.js";
 
 const DEFAULT_CHANGE_YAML = `change_id: CHG-DEPRECATE-V2
 type: deprecate
@@ -35,6 +35,16 @@ export default function ChangesPage({ onOpenTopic, onNavigate }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [guardrailAudit, setGuardrailAudit] = useState(null);
+
+  useEffect(() => {
+    docgraphClient
+      .getGuardrails()
+      .then((res) => {
+        if (res?.audit) setGuardrailAudit(res.audit);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     apiGet("/changes/presets")
@@ -235,6 +245,35 @@ export default function ChangesPage({ onOpenTopic, onNavigate }) {
           </button>
         </div>
       </div>
+
+      {guardrailAudit && (
+        <div
+          data-testid="changes-pr-gate-banner"
+          className={`px-3 py-2 rounded border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            guardrailAudit.pr_gate_status === "blocked"
+              ? "border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg"
+              : "border-outline bg-surface-container text-on-surface"
+          }`}
+        >
+          <span>
+            PR Gate:{" "}
+            <strong className="font-mono uppercase">
+              {guardrailAudit.pr_gate_status || "passed"}
+            </strong>{" "}
+            · {guardrailAudit.block_count ?? 0} block · {guardrailAudit.warn_count ?? 0} warn across{" "}
+            {guardrailAudit.topics_scanned ?? 0} topics
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate("ReviewPage")}
+              className="underline font-medium"
+            >
+              Open Guardrails
+            </button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">

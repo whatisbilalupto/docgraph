@@ -11,7 +11,7 @@ export default function ActivityLogPage() {
     setError("");
     try {
       const res = await apiGet("/activity", { limit: 200 });
-      setItems(res.items || res.activity || []);
+      setItems(res.activities || res.items || res.activity || []);
     } catch (err) {
       setError(err.message || "Failed to load activity log");
     } finally {

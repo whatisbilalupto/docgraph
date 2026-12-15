@@ -86,6 +86,13 @@ from docgraph.federation import (
     plan_multi_repo_pr,
 )
 from docgraph.graph.store import GraphStore
+from docgraph.guardrails import (
+    extract_rules_from_styleguide_text,
+    load_guardrail_audit,
+    load_guardrail_rules,
+    save_guardrail_rules,
+    scan_repo_guardrails,
+)
 from docgraph.i18n import (
     export_xliff_list,
     get_translation_impact,
@@ -3162,6 +3169,131 @@ def create_app(
             readability_min=readability_min,
         )
         return {"suggestions": items, "count": len(items)}
+
+    # --- Guardrails endpoints ---
+    @app.get("/api/guardrails")
+    async def get_guardrails_endpoint() -> dict[str, Any]:
+        rules = load_guardrail_rules(resolved_repo)
+        audit = load_guardrail_audit(resolved_repo)
+        if audit is None:
+            audit = await run_in_threadpool(scan_repo_guardrails, resolved_repo, rules)
+        llm_cfg = _load_active_llm_config()
+        provider_val = llm_cfg.provider.value if hasattr(llm_cfg.provider, "value") else str(llm_cfg.provider)
+        return {
+            "rules": rules,
+            "audit": audit,
+            "provider": provider_val,
+        }
+
+    @app.post("/api/guardrails/save-audit")
+    async def post_guardrails_save_audit(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("rules"), list):
+            raise HTTPException(status_code=400, detail="Request body must contain a 'rules' list.")
+        try:
+            saved_rules = save_guardrail_rules(resolved_repo, payload["rules"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        audit = await run_in_threadpool(scan_repo_guardrails, resolved_repo, saved_rules)
+        actor = str(payload.get("actor") or "human")
+        _record_activity(
+            resolved_db,
+            action="Policy Updated",
+            change_id="GUARDRAILS",
+            actor=actor,
+            approved=True,
+            ai_suggestion=(
+                f"Guardrail ruleset saved ({len(saved_rules)} rules) and audited "
+                f"{audit['topics_scanned']} topics: gate={audit['pr_gate_status']} "
+                f"({audit['block_count']} block, {audit['warn_count']} warn)"
+            ),
+            details={
+                "rules_total": len(saved_rules),
+                "topics_scanned": audit["topics_scanned"],
+                "block_count": audit["block_count"],
+                "warn_count": audit["warn_count"],
+                "pr_gate_status": audit["pr_gate_status"],
+            },
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "saved": True,
+                "rules": saved_rules,
+                "audit": audit,
+                "pr_gate_status": audit["pr_gate_status"],
+            },
+        )
+
+    @app.post("/api/guardrails/extract")
+    async def post_guardrails_extract(request: Request) -> JSONResponse:
+        llm_cfg = _load_active_llm_config()
+        provider_val = llm_cfg.provider.value if hasattr(llm_cfg.provider, "value") else str(llm_cfg.provider)
+        if provider_val in {"rule_based", "rule-based", "rule-based-offline"}:
+            raise HTTPException(
+                status_code=400,
+                detail="Styleguide extraction is disabled when Settings.provider is 'rule-based-offline'.",
+            )
+
+        content_type = (request.headers.get("content-type") or "").lower()
+        filename = "styleguide.md"
+        raw_bytes: bytes = b""
+
+        if "multipart/form-data" in content_type:
+            raw_ct = request.headers.get("content-type") or ""
+            raw_body = await request.body()
+            msg = BytesParser(policy=email_default_policy).parsebytes(
+                f"Content-Type: {raw_ct}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + raw_body
+            )
+            found_part = None
+            for part in msg.iter_parts():
+                if part.get_param("name", header="content-disposition") == "file":
+                    found_part = part
+                    break
+            if found_part is None:
+                raise HTTPException(status_code=400, detail="Missing 'file' upload in multipart form.")
+            filename = found_part.get_filename() or filename
+            payload_bytes = found_part.get_payload(decode=True)
+            if payload_bytes is None:
+                text_payload = found_part.get_content()
+                raw_bytes = text_payload.encode("utf-8") if isinstance(text_payload, str) else bytes(text_payload)
+            else:
+                raw_bytes = payload_bytes
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid request body: {exc}") from exc
+            if not isinstance(body, dict) or "content" not in body:
+                raise HTTPException(status_code=400, detail="Request must be multipart file upload or JSON with 'content'.")
+            filename = str(body.get("filename") or filename)
+            raw_bytes = str(body.get("content") or "").encode("utf-8")
+
+        ext = Path(filename).suffix.lower()
+        if ext not in {".pdf", ".md"}:
+            raise HTTPException(status_code=400, detail="Only .pdf and .md styleguide files are supported.")
+
+        decoded_text = raw_bytes.decode("utf-8", errors="ignore")
+        if ext == ".pdf":
+            # Extract printable text segments from PDF stream if uncompressed/text-bearing.
+            printable = re.findall(r"[A-Za-z0-9`'\".:,;/_\- ]{6,}", decoded_text)
+            if printable:
+                decoded_text = "\n".join(printable)
+
+        extracted = await run_in_threadpool(extract_rules_from_styleguide_text, decoded_text, filename)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "rules": extracted,
+                "source_file": filename,
+                "provider": provider_val,
+                "requires_approval": True,
+            },
+        )
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

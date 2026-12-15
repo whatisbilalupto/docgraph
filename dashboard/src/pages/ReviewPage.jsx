@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import {
+  docgraphClient,
   getReviewDuplicates,
   getReviewReadability,
   getReviewStale,
   getReviewSuggestions,
 } from "../api.js";
+import UpdateGuardrailDrawer from "../components/UpdateGuardrailDrawer.jsx";
 
 export default function ReviewPage() {
   const [days, setDays] = useState("180");
@@ -15,6 +17,11 @@ export default function ReviewPage() {
   const [duplicates, setDuplicates] = useState(null);
   const [suggestions, setSuggestions] = useState(null);
   const [activeTab, setActiveTab] = useState("suggestions");
+  const [guardrailRules, setGuardrailRules] = useState([]);
+  const [guardrailAudit, setGuardrailAudit] = useState(null);
+  const [llmProvider, setLlmProvider] = useState("ollama");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [guardrailNotice, setGuardrailNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -25,16 +32,22 @@ export default function ReviewPage() {
     const thresh = Number(dupThreshold) || 0.8;
     const rMin = Number(readMin) || 50;
     try {
-      const [rRes, stRes, dRes, sgRes] = await Promise.all([
+      const [rRes, stRes, dRes, sgRes, grRes] = await Promise.all([
         getReviewReadability(),
         getReviewStale(staleDays),
         getReviewDuplicates(thresh),
         getReviewSuggestions({ stale_days: staleDays, readability_min: rMin }),
+        docgraphClient.getGuardrails().catch(() => null),
       ]);
       setReadability(rRes);
       setStale(stRes);
       setDuplicates(dRes);
       setSuggestions(sgRes);
+      if (grRes) {
+        setGuardrailRules(grRes.rules || []);
+        setGuardrailAudit(grRes.audit || null);
+        if (grRes.provider) setLlmProvider(grRes.provider);
+      }
     } catch (err) {
       setError(err.message || "Failed to load Smart Review metrics.");
     } finally {
@@ -85,8 +98,25 @@ export default function ReviewPage() {
           >
             Refresh Analysis
           </button>
+          <button
+            type="button"
+            data-testid="open-guardrail-drawer"
+            onClick={() => setDrawerOpen(true)}
+            className="dg-btn-primary"
+          >
+            Update Guardrail Ruleset
+          </button>
         </div>
       </div>
+
+      {guardrailNotice && (
+        <div
+          role="status"
+          className="px-3 py-2 rounded border border-status-active/40 bg-surface text-xs text-on-surface"
+        >
+          {guardrailNotice}
+        </div>
+      )}
 
       {error && (
         <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -125,6 +155,7 @@ export default function ReviewPage() {
         <div className="flex border-b border-border-hairline px-4 pt-2 gap-4 text-xs font-medium">
           {[
             ["suggestions", `Suggestions (${suggestions?.count ?? 0})`],
+            ["guardrails", `Guardrails (${guardrailRules.length})`],
             ["readability", `Readability (${readability?.count ?? 0})`],
             ["stale", `Stale Topics (${stale?.count ?? 0})`],
             ["duplicates", `Duplicates (${duplicates?.count ?? 0})`],
@@ -147,6 +178,63 @@ export default function ReviewPage() {
         <div className="p-5 overflow-x-auto">
           {loading ? (
             <p className="text-sm text-on-surface-muted">Analyzing repository topics...</p>
+          ) : activeTab === "guardrails" ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-mono text-on-surface-muted">
+                    Topics Scanned: <strong>{guardrailAudit?.topics_scanned ?? 0}</strong>
+                  </span>
+                  <span className="font-mono text-on-surface-muted">
+                    PR Gate:{" "}
+                    <strong
+                      data-testid="guardrails-pr-gate"
+                      className={
+                        guardrailAudit?.pr_gate_status === "blocked"
+                          ? "text-red-500"
+                          : guardrailAudit?.pr_gate_status === "warning"
+                          ? "text-amber-500"
+                          : "text-emerald-500"
+                      }
+                    >
+                      {(guardrailAudit?.pr_gate_status || "passed").toUpperCase()}
+                    </strong>
+                  </span>
+                  <span className="font-mono text-on-surface-muted">
+                    Blocks: {guardrailAudit?.block_count ?? 0} · Warns: {guardrailAudit?.warn_count ?? 0}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="dg-btn text-xs"
+                >
+                  Edit Ruleset
+                </button>
+              </div>
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-border-hairline text-on-surface-muted">
+                    <th className="py-2 pr-3">Rule ID</th>
+                    <th className="py-2 pr-3">Category</th>
+                    <th className="py-2 pr-3">Pattern</th>
+                    <th className="py-2 pr-3">Replacement</th>
+                    <th className="py-2">Severity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {guardrailRules.map((r) => (
+                    <tr key={r.id} className="border-b border-border-hairline/60">
+                      <td className="py-2 pr-3 font-mono">{r.id}</td>
+                      <td className="py-2 pr-3 font-mono">{r.category}</td>
+                      <td className="py-2 pr-3 font-mono">{r.pattern}</td>
+                      <td className="py-2 pr-3 font-mono">{r.replacement}</td>
+                      <td className="py-2 font-mono">{r.severity}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : activeTab === "suggestions" ? (
             (suggestions?.suggestions || []).length === 0 ? (
               <p className="text-sm text-on-surface-muted">No review suggestions found.</p>
@@ -248,6 +336,21 @@ export default function ReviewPage() {
           )}
         </div>
       </div>
+
+      <UpdateGuardrailDrawer
+        open={drawerOpen}
+        initialRules={guardrailRules}
+        provider={llmProvider}
+        onClose={() => setDrawerOpen(false)}
+        onSaved={(res) => {
+          setGuardrailRules(res?.rules || []);
+          setGuardrailAudit(res?.audit || null);
+          setActiveTab("guardrails");
+          setGuardrailNotice(
+            `Policy Updated: audited ${res?.audit?.topics_scanned ?? 0} topics — PR gate ${(res?.pr_gate_status || "passed").toUpperCase()} (${res?.audit?.block_count ?? 0} block, ${res?.audit?.warn_count ?? 0} warn).`
+          );
+        }}
+      />
     </div>
   );
 }

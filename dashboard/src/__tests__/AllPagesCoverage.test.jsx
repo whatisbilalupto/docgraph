@@ -39,6 +39,11 @@ vi.mock("../api.js", () => ({
   }),
   apiPostJson: vi.fn().mockResolvedValue({}),
   apiPutJson: vi.fn().mockResolvedValue({}),
+  docgraphClient: {
+    getGuardrails: vi.fn().mockResolvedValue({ rules: [], audit: { topics_scanned: 0, block_count: 0, warn_count: 0, pr_gate_status: "passed" }, provider: "ollama" }),
+    saveAndReAuditGuardrails: vi.fn().mockResolvedValue({ saved: true, rules: [], audit: { topics_scanned: 0, block_count: 0, warn_count: 0, pr_gate_status: "passed" }, pr_gate_status: "passed" }),
+    extractRulesFromDoc: vi.fn().mockResolvedValue({ rules: [] }),
+  },
 }));
 
 import ActivityLogPage from "../pages/ActivityLogPage.jsx";

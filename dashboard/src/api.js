@@ -186,3 +186,22 @@ export async function getReviewDuplicates(threshold = 0.8) {
 export async function getReviewSuggestions(params = {}) {
   return apiGet("/review/suggestions", params);
 }
+
+// Guardrails APIs & Client
+export async function getGuardrails() {
+  return apiGet("/guardrails");
+}
+
+export async function saveAndReAuditGuardrails(rules, actor = "human") {
+  return apiPostJson("/guardrails/save-audit", { rules, actor });
+}
+
+export async function extractRulesFromDoc(file) {
+  return apiUploadFile("/guardrails/extract", file);
+}
+
+export const docgraphClient = {
+  getGuardrails,
+  saveAndReAuditGuardrails,
+  extractRulesFromDoc,
+};

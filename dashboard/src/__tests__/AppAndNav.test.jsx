@@ -84,4 +84,14 @@ describe("Sidebar, Topbar, and App navigation (B1-B4)", () => {
     expect(window.location.pathname).toBe("/onboarding");
     expect(await screen.findByText(/0A\. Welcome to DocGraph/i)).toBeInTheDocument();
   });
+
+  it("normalizes mixed-case routes like /DITAVAL, /Ditaval, /ditaval (Issue #13)", () => {
+    for (const variant of ["/DITAVAL", "/Ditaval", "/ditaval"]) {
+      window.history.pushState({}, "", variant);
+      const { unmount } = render(<App />);
+      const activeBtn = document.querySelector("button[data-nav-id='Ditaval']");
+      expect(activeBtn).toHaveAttribute("aria-current", "page");
+      unmount();
+    }
+  });
 });

@@ -122,6 +122,7 @@ from docgraph.review import (
     find_stale_topics,
     suggest_fixes,
 )
+from docgraph.review.duplicates import iter_length_bucketed_candidates
 from docgraph.semantic import (
     EmbeddingsConfig,
     find_semantic_duplicates,
@@ -741,22 +742,20 @@ def create_app(
                     )
                     for t in topics
                 ]
-                prep = [(k, txt, set(txt.split()), len(txt)) for k, txt in prep if txt]
-                for i in range(len(prep)):
-                    k1, text1, w1, l1 = prep[i]
-                    for j in range(i + 1, len(prep)):
-                        k2, text2, w2, l2 = prep[j]
-                        if not (w1 & w2) or (2.0 * min(l1, l2) / (l1 + l2)) < 0.5:
-                            continue
-                        sim = compute_text_similarity(text1, text2)
-                        if sim > 0.85:
-                            duplicates.append(
-                                {
-                                    "topic_a": k1,
-                                    "topic_b": k2,
-                                    "similarity": round(sim, 4),
-                                }
-                            )
+                prep = [(k, txt) for k, txt in prep if txt]
+                prep_texts = [txt for _, txt in prep]
+                for i, j in iter_length_bucketed_candidates(prep_texts, min_len_ratio=0.5):
+                    k1, text1 = prep[i]
+                    k2, text2 = prep[j]
+                    sim = compute_text_similarity(text1, text2)
+                    if sim > 0.85:
+                        duplicates.append(
+                            {
+                                "topic_a": k1,
+                                "topic_b": k2,
+                                "similarity": round(sim, 4),
+                            }
+                        )
 
             all_keys = store.get_keys()
             keyref_edges = store.get_edges(edge_type="KEYREFS")
@@ -2259,35 +2258,27 @@ def create_app(
             detail="Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: URLs (or owner/repo) are allowed.",
         )
 
-    @app.get("/api/onboarding/browse")
-    def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
-        raw = str(path or "").strip()
-        if raw:
-            if ".." in Path(raw).parts:
-                raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
-            p = Path(raw).expanduser()
-            target = p.resolve() if p.is_absolute() else (_pkg_root / p).resolve()
-            if not target.exists() or not target.is_dir():
-                target = resolved_repo if resolved_repo.is_dir() else _pkg_root
-        else:
-            target = resolved_repo if resolved_repo.is_dir() else _pkg_root
-
+    def _browse_directory(target: Path) -> dict[str, Any]:
         entries: list[dict[str, Any]] = []
+        raw_children: list[Path] = []
         try:
-            children = sorted(
-                (
-                    c
-                    for c in target.iterdir()
-                    if c.is_dir()
-                    and not c.name.startswith(".")
-                    and c.name not in {"node_modules", "$RECYCLE.BIN", "System Volume Information"}
-                ),
-                key=lambda c: c.name.lower(),
-            )
-        except OSError as exc:
+            for c in target.iterdir():
+                try:
+                    if (
+                        c.is_dir()
+                        and not c.name.startswith(".")
+                        and c.name not in {"node_modules", "$RECYCLE.BIN", "System Volume Information"}
+                    ):
+                        raw_children.append(c)
+                        if len(raw_children) >= 500:
+                            break
+                except (PermissionError, OSError):
+                    continue
+        except (PermissionError, OSError) as exc:
             raise HTTPException(status_code=400, detail=f"Cannot read directory {target}: {exc}") from exc
 
-        for child in children[:120]:
+        children = sorted(raw_children, key=lambda c: c.name.lower())[:500]
+        for child in children:
             try:
                 dita_count = sum(
                     1
@@ -2295,7 +2286,7 @@ def create_app(
                     if f.is_file() and f.suffix.lower() in {".dita", ".ditamap", ".bookmap"}
                 )
                 has_git = (child / ".git").exists()
-            except OSError:
+            except (PermissionError, OSError):
                 dita_count = 0
                 has_git = False
             entries.append(
@@ -2320,6 +2311,20 @@ def create_app(
             "drives": drives,
             "entries": entries,
         }
+
+    @app.get("/api/onboarding/browse")
+    async def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
+        raw = str(path or "").strip()
+        if raw:
+            if ".." in Path(raw).parts:
+                raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
+            p = Path(raw).expanduser()
+            target = p.resolve() if p.is_absolute() else (_pkg_root / p).resolve()
+            if not target.exists() or not target.is_dir():
+                target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+        else:
+            target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+        return await run_in_threadpool(_browse_directory, target)
 
     async def _connect_with_payload(payload: Any) -> dict[str, Any]:
         nonlocal resolved_repo, resolved_db
@@ -2449,25 +2454,31 @@ def create_app(
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
-        target_dir = resolved_repo
+        next_repo = resolved_repo
+        next_db = resolved_db
         local_override = str(payload.get("local_path") or "").strip()
         repo_sel = str(payload.get("repo") or "").strip()
         if local_override:
-            target_dir = _resolve_local_dir(local_override)
-            resolved_repo = target_dir
-            resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+            next_repo = _resolve_local_dir(local_override)
+            next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
         elif repo_sel and repo_sel not in {"active-workspace"}:
             candidate_repo = (_pkg_root / repo_sel).resolve() if not Path(repo_sel).is_absolute() else Path(repo_sel).resolve()
             if candidate_repo.is_dir():
-                target_dir = candidate_repo
-                resolved_repo = target_dir
-                resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+                next_repo = candidate_repo
+                next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
         docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
         if docs_sub and docs_sub not in {".", "docs"}:
-            candidate = (target_dir / docs_sub).resolve()
-            if candidate.is_relative_to(target_dir.resolve()) and candidate.is_dir():
-                target_dir = candidate
-        summary = await run_in_threadpool(index_repo, target_dir, db_path=resolved_db)
+            candidate = (next_repo / docs_sub).resolve()
+            if candidate.is_relative_to(next_repo.resolve()) and candidate.is_dir():
+                next_repo = candidate
+                next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
+        try:
+            summary = await run_in_threadpool(index_repo, next_repo, db_path=next_db)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Indexing failed: {exc}") from exc
+
+        resolved_repo = next_repo
+        resolved_db = next_db
         summary_dict = asdict(summary)
         _record_activity(
             resolved_db,
@@ -2478,7 +2489,7 @@ def create_app(
             ai_suggestion=f"Indexed {summary.topics_count} topics and {summary.maps_count} maps",
             details=summary_dict,
         )
-        return {"indexed": True, "repo_path": str(target_dir), **summary_dict}
+        return {"indexed": True, "repo_path": str(resolved_repo), **summary_dict}
 
     def _config_target(filename: str, *, for_write: bool = False) -> Path:
         repo_cfg = resolved_repo / "config" / filename

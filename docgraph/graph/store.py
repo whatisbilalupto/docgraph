@@ -8,10 +8,13 @@ import json
 import posixpath
 from pathlib import Path
 import sqlite3
-from typing import Any
+import time
+from typing import Any, Callable, TypeVar
 
 from docgraph.graph.models import EdgeType, make_node_key, normalize_path
 from docgraph.parser.models import ParsedMap, ParsedTopic
+
+_T = TypeVar("_T")
 
 _VALID_DIRECTIONS = frozenset({"both", "out", "outgoing", "in", "incoming"})
 
@@ -64,10 +67,41 @@ class GraphStore:
             pass
         self._init_schema()
 
+    def _run_write_tx(self, fn: Callable[[], _T]) -> _T:
+        """Execute a SQLite write inside BEGIN IMMEDIATE with 5x backoff retry on lock."""
+        max_attempts = 5
+        for attempt in range(max_attempts):
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                result = fn()
+                self._conn.commit()
+                return result
+            except sqlite3.OperationalError as exc:
+                if self._conn.in_transaction:
+                    try:
+                        self._conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                if "database is locked" in str(exc).lower() and attempt < max_attempts - 1:
+                    time.sleep(0.05 * (2**attempt))
+                    continue
+                raise
+            except Exception:
+                if self._conn.in_transaction:
+                    try:
+                        self._conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                raise
+        raise RuntimeError("Unreachable")
+
     def _init_schema(self) -> None:
         """Create SQLite tables and indexes if they do not already exist."""
-        with self._conn:
-            self._conn.executescript(
+        max_attempts = 5
+        for attempt in range(max_attempts):
+            try:
+                with self._conn:
+                    self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS topics (
                     node_key TEXT PRIMARY KEY,
@@ -239,7 +273,13 @@ class GraphStore:
                 CREATE INDEX IF NOT EXISTS idx_edges_type ON edges(edge_type);
                 CREATE INDEX IF NOT EXISTS idx_edges_source_file ON edges(source_file);
                 """
-            )
+                    )
+                return
+            except sqlite3.OperationalError as exc:
+                if "database is locked" in str(exc).lower() and attempt < max_attempts - 1:
+                    time.sleep(0.05 * (2**attempt))
+                    continue
+                raise
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row, *, parse_metadata: bool = True) -> dict[str, Any]:
@@ -317,8 +357,8 @@ class GraphStore:
         node_key = make_node_key(eff_file_path, eff_product, eff_version)
         metadata_json = json.dumps(meta_dict, sort_keys=True)
 
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 """
                 INSERT INTO topics (
                     node_key, id, title, file_path, product, version,
@@ -351,6 +391,7 @@ class GraphStore:
                     metadata_json,
                 ),
             )
+        )
 
         if topic is not None and store_edges:
             self._sync_topic_edges(topic, node_key, eff_file_path, eff_product, eff_version)
@@ -366,8 +407,8 @@ class GraphStore:
         version: str,
     ) -> None:
         """Replace extracted XREFS/CONREFS/KEYREFS edges for an upserted ParsedTopic."""
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 "DELETE FROM edges WHERE source = ? AND edge_type IN (?, ?, ?)",
                 (
                     node_key,
@@ -376,6 +417,7 @@ class GraphStore:
                     EdgeType.KEYREFS.value,
                 ),
             )
+        )
 
         for xref in topic.xrefs:
             if xref.href:
@@ -477,8 +519,8 @@ class GraphStore:
         node_key = make_node_key(eff_file_path, eff_product, eff_version)
         metadata_json = json.dumps(meta_dict, sort_keys=True)
 
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 """
                 INSERT INTO maps (
                     node_key, id, title, file_path, product, version, file_hash, metadata_json
@@ -504,10 +546,12 @@ class GraphStore:
                     metadata_json,
                 ),
             )
+        )
 
         if dita_map is not None:
-            with self._conn:
-                self._conn.execute("DELETE FROM keys WHERE map_node_key = ?", (node_key,))
+            self._run_write_tx(
+                lambda: self._conn.execute("DELETE FROM keys WHERE map_node_key = ?", (node_key,))
+            )
             for kd in dita_map.keydefs:
                 if kd.keys:
                     self.upsert_key(
@@ -521,11 +565,12 @@ class GraphStore:
                     )
 
             if store_edges:
-                with self._conn:
-                    self._conn.execute(
+                self._run_write_tx(
+                    lambda: self._conn.execute(
                         "DELETE FROM edges WHERE source = ? AND edge_type IN (?, ?)",
                         (node_key, EdgeType.INCLUDES.value, EdgeType.KEYREFS.value),
                     )
+                )
                 for ref in dita_map.topicrefs:
                     if ref.href:
                         if ref.scope == "external" or "://" in ref.href:
@@ -575,8 +620,8 @@ class GraphStore:
     ) -> None:
         """Insert or update a DITA key definition associated with a map node."""
         norm_href = href.strip().replace("\\", "/") if href else ""
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 """
                 INSERT INTO keys (
                     map_node_key, key_name, href, value, product, version, line
@@ -599,6 +644,7 @@ class GraphStore:
                     line,
                 ),
             )
+        )
 
     def add_edge(
         self,
@@ -625,14 +671,15 @@ class GraphStore:
         ).fetchone()
 
         if existing is not None:
-            with self._conn:
-                self._conn.execute(
+            self._run_write_tx(
+                lambda: self._conn.execute(
                     "UPDATE edges SET source_file = ?, metadata_json = ? WHERE id = ?",
                     (norm_source_file, meta_json, existing["id"]),
                 )
+            )
             return int(existing["id"])
 
-        with self._conn:
+        def _insert_edge() -> int:
             cursor = self._conn.execute(
                 """
                 INSERT INTO edges (
@@ -644,11 +691,13 @@ class GraphStore:
             )
             return int(cursor.lastrowid)
 
+        return self._run_write_tx(_insert_edge)
+
     def delete_edges_from(self, source: str) -> int:
         """Delete all outgoing edges from the given source node_key and return deleted count."""
-        with self._conn:
-            cursor = self._conn.execute("DELETE FROM edges WHERE source = ?", (source,))
-            return int(cursor.rowcount)
+        return self._run_write_tx(
+            lambda: int(self._conn.execute("DELETE FROM edges WHERE source = ?", (source,)).rowcount)
+        )
 
     def get_topic(self, node_key: str) -> dict[str, Any] | None:
         """Fetch a single topic record by canonical node_key."""
@@ -878,8 +927,8 @@ class GraphStore:
         if not norm_path:
             raise ValueError("file_path is required")
         now_iso = datetime.now(timezone.utc).isoformat()
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 """
                 INSERT INTO indexed_files (file_path, file_hash, doc_kind, last_indexed_at)
                 VALUES (?, ?, ?, ?)
@@ -890,6 +939,7 @@ class GraphStore:
                 """,
                 (norm_path, file_hash, doc_kind.strip(), now_iso),
             )
+        )
 
     def get_file_hash(self, file_path: str | Path) -> str | None:
         """Return the last recorded file_hash for file_path, or None if not indexed."""
@@ -909,8 +959,8 @@ class GraphStore:
 
     def set_state(self, key: str, value: str) -> None:
         """Persist a key-value entry in the index_state metadata table."""
-        with self._conn:
-            self._conn.execute(
+        self._run_write_tx(
+            lambda: self._conn.execute(
                 """
                 INSERT INTO index_state (key, value)
                 VALUES (?, ?)
@@ -918,6 +968,7 @@ class GraphStore:
                 """,
                 (key, value),
             )
+        )
 
     def get_state(self, key: str) -> str | None:
         """Retrieve a value from index_state by key, or None if unset."""
@@ -947,7 +998,7 @@ class GraphStore:
         ]
         all_keys = topic_keys + map_keys
 
-        with self._conn:
+        def _delete_all() -> None:
             if all_keys:
                 placeholders = ", ".join("?" for _ in all_keys)
                 self._conn.execute(
@@ -969,6 +1020,8 @@ class GraphStore:
             self._conn.execute(
                 "DELETE FROM indexed_files WHERE file_path = ?", (norm_path,)
             )
+
+        self._run_write_tx(_delete_all)
 
     def get_1hop_neighbor_files(self, file_paths: list[str]) -> set[str]:
         """Return 1-hop neighbor file_paths connected via edges or KEYREFS/keys, excluding inputs."""

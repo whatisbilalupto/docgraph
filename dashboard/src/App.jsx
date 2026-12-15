@@ -46,7 +46,7 @@ const PAGE_ROUTES = {
 };
 
 const ROUTE_TO_PAGE = Object.fromEntries(
-  Object.entries(PAGE_ROUTES).map(([pageId, route]) => [route, pageId])
+  Object.entries(PAGE_ROUTES).map(([pageId, route]) => [route.toLowerCase(), pageId])
 );
 
 function resolveInitialPage() {

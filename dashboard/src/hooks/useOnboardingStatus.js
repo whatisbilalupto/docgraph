@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet } from "../api.js";
 
 /**
@@ -7,6 +7,7 @@ import { apiGet } from "../api.js";
 export function useOnboardingStatus(onError) {
   const [status, setStatus] = useState(null);
   const [selectedFolder, setSelectedFolder] = useState("");
+  const initializedRef = useRef(false);
 
   const refreshStatus = useCallback(async () => {
     const updated = await apiGet("/onboarding/status").catch(() => null);
@@ -18,7 +19,8 @@ export function useOnboardingStatus(onError) {
     apiGet("/onboarding/status")
       .then((res) => {
         setStatus(res);
-        if (res?.repo_path) {
+        if (!initializedRef.current && res?.repo_path) {
+          initializedRef.current = true;
           setSelectedFolder((prev) => prev || res.repo_path);
         }
       })

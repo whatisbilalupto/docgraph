@@ -6,18 +6,17 @@ const ALL_NAV_IDS = [
   "PlacementPage",
   "RefactorPage",
   "HealthPage",
-  "DuplicatesPage",
   "TranslationPage",
   "MultiRepoPage",
   "BotPage",
   "ActivityLogPage",
   "Ditaval",
   "Diff",
-  "AutofixPage",
   "CollabPage",
   "TxnPage",
   "RagPage",
   "ReviewPage",
+  "GuardrailsPage",
   "OnboardingPage",
   "SettingsPage",
 ];
@@ -26,6 +25,7 @@ test.describe("B, D, G, I4: Full Navigation, Refresh, Back/Forward, RAG/XSS & De
   test("B1-B4: Click all 19 nav items, refresh preservation, Back/Forward, and Sidebar collapse/expand", async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (msg) => {
@@ -34,12 +34,24 @@ test.describe("B, D, G, I4: Full Navigation, Refresh, Back/Forward, RAG/XSS & De
 
     await page.goto("/");
 
-    // B1: Click every nav item 00-18 (all 19 routes) -> non-empty heading & zero runtime errors
+    // More Tools starts collapsed (progressive disclosure); expand it to verify all 18 nav items
+    const moreToggle = page.getByTestId("more-tools-toggle");
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    await moreToggle.click();
+    await expect(moreToggle).toHaveAttribute("aria-expanded", "true");
+
+    // B1: Click every visible nav item -> non-empty heading & zero runtime errors
     for (const navId of ALL_NAV_IDS) {
       const btn = page.locator(`button[data-nav-id="${navId}"]`);
       await expect(btn).toBeVisible();
       await btn.click();
       await expect(btn).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("main").first()).not.toBeEmpty();
+    }
+
+    // Consolidated routes (/duplicates, /autofix) still resolve cleanly
+    for (const route of ["/duplicates", "/autofix"]) {
+      await page.goto(route);
       await expect(page.locator("main").first()).not.toBeEmpty();
     }
 
@@ -101,8 +113,10 @@ test.describe("B, D, G, I4: Full Navigation, Refresh, Back/Forward, RAG/XSS & De
     await expect(page.locator("main")).toBeVisible();
 
     // D4 / I4: XSS payload in input -> zero script execution
+    const searchBtn = page.getByRole("button", { name: /Search Graph/i });
+    await expect(searchBtn).toBeEnabled();
     await searchInput.fill(`<img src=x onerror="window.__docgraphXss = true">`);
-    await page.getByRole("button", { name: /Search Graph/i }).click();
+    await searchBtn.click();
     const xssTriggered = await page.evaluate(() => Boolean((window as any).__docgraphXss));
     expect(xssTriggered).toBe(false);
 

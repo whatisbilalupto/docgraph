@@ -21,6 +21,9 @@ import AutofixPage from "./pages/AutofixPage.jsx";
 import CollabPage from "./pages/CollabPage.jsx";
 import TxnPage from "./pages/TxnPage.jsx";
 import RagPage from "./pages/RagPage.jsx";
+import { DocGraphProvider } from "./store/DocGraphContext.jsx";
+import RightDrawer from "./components/RightDrawer.jsx";
+import GuardrailsPage from "./pages/GuardrailsPage.jsx";
 import ReviewPage from "./pages/ReviewPage.jsx";
 
 const PAGE_ROUTES = {
@@ -43,6 +46,7 @@ const PAGE_ROUTES = {
   TxnPage: "/txn",
   RagPage: "/rag",
   ReviewPage: "/review",
+  GuardrailsPage: "/guardrails",
 };
 
 const ROUTE_TO_PAGE = Object.fromEntries(
@@ -135,24 +139,22 @@ export default function App() {
 
   return (
     <ReactFlowProvider>
-      <div className="flex h-screen w-screen overflow-hidden bg-surface-container text-on-surface">
-        <Sidebar
-          activePage={activePage}
-          onSelectPage={handleSelectPage}
-          counts={sidebarCounts}
-          repoName={repoName}
-        />
-
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <DocGraphProvider onNavigatePage={handleSelectPage}>
+        <div className="flex flex-col h-screen w-screen overflow-hidden bg-surface-container text-on-surface">
           <Topbar
             activePage={activePage}
             onSelectPage={handleSelectPage}
-            onOpenTopic={handleOpenTopicInGraph}
+            onOpenTopicInGraph={handleOpenTopicInGraph}
             notifications={notifications}
-            alertCount={sidebarCounts.health || 0}
           />
-
-          <main className={`flex-1 min-h-0 ${isFullBleed ? "overflow-hidden" : "overflow-y-auto p-6"}`}>
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <Sidebar
+              activePage={activePage}
+              onSelectPage={handleSelectPage}
+              counts={sidebarCounts}
+              repoName={repoName}
+            />
+            <main className={`flex-1 min-h-0 ${isFullBleed ? "overflow-hidden p-3" : "overflow-y-auto p-6"}`}>
             {activePage === "GraphExplorer" && (
               <GraphExplorer initialTopicId={focusedTopicId} onNavigate={handleSelectPage} />
             )}
@@ -195,11 +197,17 @@ export default function App() {
             {activePage === "TxnPage" && <TxnPage />}
             {activePage === "RagPage" && <RagPage />}
             {activePage === "ReviewPage" && <ReviewPage />}
+            {activePage === "GuardrailsPage" && <GuardrailsPage />}
             {activePage === "OnboardingPage" && <OnboardingPage onNavigate={handleSelectPage} />}
             {activePage === "SettingsPage" && <SettingsPage />}
-          </main>
+            </main>
+            <RightDrawer
+              onNavigatePage={handleSelectPage}
+              onDrillNode={(nk) => handleOpenTopicInGraph({ node_key: nk })}
+            />
+          </div>
         </div>
-      </div>
+      </DocGraphProvider>
     </ReactFlowProvider>
   );
 }

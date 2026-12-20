@@ -125,6 +125,6 @@ describe("UpdateGuardrailDrawer & guardrailParser", () => {
 
     await waitFor(() => expect(docgraphClient.extractRulesFromDoc).toHaveBeenCalledWith(mdFile));
     expect(await screen.findByDisplayValue("style-old-cli")).toBeInTheDocument();
-    expect(screen.getByText(/Human approval required/i)).toBeInTheDocument();
+    expect(screen.getByText(/Review these extracted rules before saving/i)).toBeInTheDocument();
   });
 });

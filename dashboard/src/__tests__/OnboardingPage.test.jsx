@@ -118,7 +118,7 @@ describe("OnboardingPage (A1-A20)", () => {
 
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: /Open Local Folder/i }));
-    expect((await screen.findAllByText(/Select a folder first/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/Choose a DITA folder to continue/i)).length).toBeGreaterThan(0);
     expect(apiPostJson).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: "D:\\n8n\\docgraph\\examples\\sample-dita" } });

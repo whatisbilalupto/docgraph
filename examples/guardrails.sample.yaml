@@ -1,0 +1,30 @@
+rules:
+  - id: "no-legacy-cli-flag"
+    category: "terminology"
+    pattern: "--legacy-init"
+    replacement: "--bootstrap"
+    severity: block
+
+  - id: "prefer-nimbusx-casing"
+    category: "branding"
+    pattern: "\\bnimbus-x\\b"
+    replacement: "NimbusX"
+    severity: warn
+
+  - id: "avoid-hardcoded-localhost"
+    category: "security"
+    pattern: "http://127\\.0\\.0\\.1:8080"
+    replacement: "https://api.nimbusx.example.com"
+    severity: warn
+
+  - id: "no-master-slave-terms"
+    category: "inclusive-language"
+    pattern: "\\bmaster\\b"
+    replacement: "primary"
+    severity: warn
+
+  - id: "no-todo-placeholders"
+    category: "completeness"
+    pattern: "\\b(?:TODO|TBD|FIXME)\\b"
+    replacement: ""
+    severity: off

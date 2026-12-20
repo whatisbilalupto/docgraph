@@ -44,13 +44,18 @@ describe("Sidebar, Topbar, and App navigation (B1-B4)", () => {
     window.history.pushState({}, "", "/");
   });
 
-  it("renders all 19 nav items, supports collapse/expand, and highlights active page (B4)", () => {
+  it("renders 8 primary nav items by default, expands More Tools to 18, supports collapse/expand, and highlights active page (B4)", () => {
     const onSelect = vi.fn();
     const { container } = render(
       <Sidebar activePage="HealthPage" onSelectPage={onSelect} counts={{ health: 4 }} repoName="nimbusx" />
     );
-    const navButtons = container.querySelectorAll("button[data-nav-id]");
-    expect(navButtons.length).toBe(19);
+    expect(container.querySelectorAll("button[data-nav-id]").length).toBe(8);
+
+    const moreToggle = screen.getByTestId("more-tools-toggle");
+    expect(moreToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(moreToggle);
+    expect(moreToggle).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelectorAll("button[data-nav-id]").length).toBe(18);
 
     const activeBtn = container.querySelector("button[data-nav-id='HealthPage']");
     expect(activeBtn).toHaveAttribute("aria-current", "page");

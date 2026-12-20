@@ -11,6 +11,7 @@ import {
 export default function UpdateGuardrailDrawer({
   open,
   initialRules = [],
+  defaultSeverity = "warn",
   provider = "ollama",
   onClose,
   onSaved,
@@ -125,7 +126,7 @@ export default function UpdateGuardrailDrawer({
         category: "terminology",
         pattern: "legacy-term",
         replacement: "preferred-term",
-        severity: "warn",
+        severity: defaultSeverity || "warn",
       },
     ];
     setDraftRules(next);
@@ -210,7 +211,7 @@ export default function UpdateGuardrailDrawer({
 
           {pendingApproval && (
             <div className="px-3 py-2 rounded border border-amber-500/40 bg-amber-500/10 text-xs text-on-surface">
-              Human approval required: inspect extracted rules below before clicking <strong>Save &amp; Re-Audit</strong>.
+              Review these extracted rules before saving. Edit any severity or pattern, then select <strong>Save &amp; Re-Audit</strong> to apply.
             </div>
           )}
 
@@ -244,7 +245,7 @@ export default function UpdateGuardrailDrawer({
                   data-testid="offline-styleguide-notice"
                   className="text-[11px] text-amber-400 mt-1"
                 >
-                  Disabled when Settings.provider is &apos;rule-based-offline&apos;. Connect an LLM in Settings to extract styleguide rules.
+                  Styleguide extraction requires a connected AI model. Switch from Rule-based Offline in Settings to enable .pdf/.md uploads.
                 </div>
               ) : (
                 <div className="text-[11px] text-on-surface-muted mt-0.5">

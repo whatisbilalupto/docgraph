@@ -33,7 +33,7 @@ export default function OnboardingPage({ onNavigate }) {
 
   const showToast = (type, message) => {
     setToast({ type, message });
-    if (type === "error" || type === "warning") {
+    if (type === "error") {
       setError(message);
     } else {
       setError("");
@@ -79,7 +79,7 @@ export default function OnboardingPage({ onNavigate }) {
     const pathToOpen = String(overrideLocalPath || selectedFolder).trim();
     const isLocalFlow = providerMode === "local" || forceLocal || Boolean(overrideLocalPath);
     if (isLocalFlow && !pathToOpen) {
-      showToast("error", "Select a folder first — enter a local path or click Browse Folders.");
+      showToast("error", "Choose a DITA folder to continue: enter a path or select Browse Folders.");
       folderInputRef.current?.focus();
       return;
     }

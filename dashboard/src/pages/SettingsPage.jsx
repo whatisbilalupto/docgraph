@@ -1,17 +1,25 @@
 import React, { useEffect, useState } from "react";
 import { apiGet, apiPostJson } from "../api.js";
+import { isOfflineProvider } from "../api/docgraphClient.ts";
+import { useDocGraph } from "../store/DocGraphContext.jsx";
 
-const PROVIDERS = [
+const LOCAL_PROVIDERS = [
   { id: "ollama", label: "Ollama", defaultUrl: "http://localhost:11434/v1", defaultModel: "llama3.1:8b" },
   { id: "lm_studio", label: "LM Studio", defaultUrl: "http://localhost:1234/v1", defaultModel: "local-model" },
   { id: "vllm", label: "vLLM", defaultUrl: "http://localhost:8001/v1", defaultModel: "meta-llama/Llama-3.1-8B-Instruct" },
-  { id: "openai", label: "OpenAI", defaultUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini" },
-  { id: "anthropic", label: "Claude", defaultUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-sonnet-latest" },
-  { id: "gemini", label: "Gemini", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash" },
-  { id: "rule_based", label: "Rule-based only", defaultUrl: "", defaultModel: "none" },
+  { id: "rule-based", label: "Rule-based Offline", defaultUrl: "", defaultModel: "none" },
 ];
 
+const CLOUD_PROVIDERS = [
+  { id: "openai", label: "OpenAI", defaultUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini" },
+  { id: "anthropic", label: "Anthropic", defaultUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-5-sonnet-latest" },
+  { id: "gemini", label: "Gemini", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", defaultModel: "gemini-2.0-flash" },
+];
+
+const PROVIDERS = [...LOCAL_PROVIDERS, ...CLOUD_PROVIDERS];
+
 export default function SettingsPage() {
+  const { setLlmStatus } = useDocGraph();
   const [subTab, setSubTab] = useState("LLM");
 
   // LLM state
@@ -40,7 +48,7 @@ export default function SettingsPage() {
   useEffect(() => {
     apiGet("/settings/llm")
       .then((d) => {
-        if (d.provider) setProvider(d.provider);
+        if (d.provider) setProvider(isOfflineProvider(d.provider) ? "rule-based" : d.provider);
         if (d.base_url !== undefined) setBaseUrl(d.base_url);
         if (d.model !== undefined) setModel(d.model);
         if (d.temperature !== undefined) setTemperature(Number(d.temperature));
@@ -90,6 +98,7 @@ export default function SettingsPage() {
         temperature: Number(temperature),
         api_key: apiKey,
       });
+      setLlmStatus({ provider, baseUrl, model });
       setStatusMsg("LLM settings saved.");
     } catch (err) {
       setErrorMsg(err.message || "Failed to save LLM settings");
@@ -178,11 +187,13 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-3xl space-y-4">
-      <div className="dg-card flex flex-wrap gap-2">
+      <div className="dg-card flex flex-wrap gap-2" role="tablist" aria-label="Settings sections">
         {["LLM", "Embeddings", "RBAC", "Bot", "DITA-OT"].map((t) => (
           <button
             key={t}
             type="button"
+            role="tab"
+            aria-selected={subTab === t}
             onClick={() => {
               setSubTab(t);
               clearFeedback();
@@ -222,21 +233,35 @@ export default function SettingsPage() {
               }}
               className="dg-select w-full"
             >
-              {PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
+              <optgroup label="Local &amp; Offline">
+                {LOCAL_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Cloud">
+                {CLOUD_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
+          {isOfflineProvider(provider) && (
+            <div className="px-3 py-2 rounded border border-outline bg-surface-container text-xs text-on-surface-muted">
+              Offline mode active. DocGraph uses local graph search and rule-based checks without calling an external LLM.
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Base URL</span>
-              <input type="text" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="dg-input font-mono" />
+              <input type="text" value={baseUrl} disabled={isOfflineProvider(provider)} onChange={(e) => setBaseUrl(e.target.value)} className="dg-input font-mono disabled:opacity-50" />
             </label>
             <label className="block">
               <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Model</span>
-              <input type="text" value={model} onChange={(e) => setModel(e.target.value)} className="dg-input font-mono" />
+              <input type="text" value={model} disabled={isOfflineProvider(provider)} onChange={(e) => setModel(e.target.value)} className="dg-input font-mono disabled:opacity-50" />
             </label>
           </div>
           <label className="block">
@@ -272,7 +297,7 @@ export default function SettingsPage() {
 
       {subTab === "Embeddings" && (
         <div className="dg-card space-y-3">
-          <h2 className="text-sm font-semibold text-on-surface">Embeddings (V2)</h2>
+          <h2 className="text-sm font-semibold text-on-surface">Embeddings</h2>
           <p className="text-xs text-on-surface-muted font-mono">
             Local setup: ollama pull nomic-embed-text · ollama pull llama3.1:8b
           </p>
@@ -308,7 +333,7 @@ export default function SettingsPage() {
 
       {subTab === "RBAC" && (
         <div className="dg-card space-y-3">
-          <h2 className="text-sm font-semibold text-on-surface">RBAC &amp; Approval Rules (V2)</h2>
+          <h2 className="text-sm font-semibold text-on-surface">RBAC &amp; Approval Rules</h2>
           <label className="flex items-center gap-2 text-xs text-on-surface cursor-pointer">
             <input
               type="checkbox"
@@ -332,7 +357,7 @@ export default function SettingsPage() {
 
       {subTab === "Bot" && (
         <div className="dg-card space-y-3">
-          <h2 className="text-sm font-semibold text-on-surface">PR Bot (V2)</h2>
+          <h2 className="text-sm font-semibold text-on-surface">PR Bot</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="text-[11px] font-medium text-on-surface-muted block mb-1">Max PR Files</span>
@@ -351,7 +376,7 @@ export default function SettingsPage() {
 
       {subTab === "DITA-OT" && (
         <div className="dg-card space-y-3">
-          <h2 className="text-sm font-semibold text-on-surface">DITA-OT Publishing Bridge (V2)</h2>
+          <h2 className="text-sm font-semibold text-on-surface">DITA-OT Publishing Bridge</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="text-[11px] font-medium text-on-surface-muted block mb-1">DITA-OT Home</span>

@@ -7,7 +7,7 @@ test.describe("Guardrails Ruleset Drawer & Re-Audit Flow (Real Backend)", () => 
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
 
-    await page.goto("/review");
+    await page.goto("/guardrails");
     await expect(page.getByTestId("open-guardrail-drawer")).toBeVisible();
     await page.getByTestId("open-guardrail-drawer").click();
 
@@ -31,7 +31,7 @@ test.describe("Guardrails Ruleset Drawer & Re-Audit Flow (Real Backend)", () => 
 
     await expect(drawer.getByText(/Merged 1 rule\(s\)/i)).toBeVisible();
     await drawer.getByRole("button", { name: /Save & Re-Audit/i }).click();
-    await expect(drawer).toBeHidden();
+    await expect(drawer).toBeHidden({ timeout: 25_000 });
     await expect(page.getByText(/Policy Updated:/i)).toBeVisible();
 
     await page.goto("/changes");

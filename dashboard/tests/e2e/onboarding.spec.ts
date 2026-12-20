@@ -143,10 +143,10 @@ test.describe("A. Onboarding — Local Folder Browser, Edge Fixtures, GitHub & G
     const folderInput = page.getByPlaceholder(/examples\/nimbusx-demo/i);
     await expect(folderInput).not.toHaveValue("");
 
-    // A15: Connect with empty path -> "Select a folder first"
+    // A15: Connect with empty path -> clear folder prompt
     await folderInput.fill("");
     await page.getByRole("button", { name: /Open Local Folder/i }).click();
-    await expect(page.getByRole("alert").first()).toContainText(/Select a folder first/i);
+    await expect(page.getByRole("alert").first()).toContainText(/Choose a DITA folder to continue/i);
 
     // A13 / A16: Connect with file-not-folder & non-existent path -> clear error (API 400 -> error alert)
     await folderInput.fill(path.join(fixturesRoot, "sample-dita", "guide.ditamap"));

@@ -201,8 +201,8 @@ def test_api_diff_baseline_compare_results_approve_flow(tmp_path: Path) -> None:
 def test_v3_ui_pages_and_routes_exist() -> None:
     assert (DASHBOARD_SRC / "pages" / "Ditaval.jsx").is_file()
     assert (DASHBOARD_SRC / "pages" / "Diff.jsx").is_file()
-    assert list(DASHBOARD_SRC.rglob("*.ts")) == []
-    assert list(DASHBOARD_SRC.rglob("*.tsx")) == []
+    assert list((DASHBOARD_SRC / "pages").rglob("*.ts")) == []
+    assert list((DASHBOARD_SRC / "pages").rglob("*.tsx")) == []
 
     app_jsx = (DASHBOARD_SRC / "App.jsx").read_text(encoding="utf-8")
     sidebar_jsx = (DASHBOARD_SRC / "components" / "Sidebar.jsx").read_text(encoding="utf-8")

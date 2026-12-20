@@ -24,7 +24,7 @@ jobs:
     needs: [policy-and-checks]
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     env:
@@ -75,7 +75,7 @@ jobs:
     needs: [backend, frontend-unit]
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       NODE_OPTIONS: --max-old-space-size=4096
@@ -98,6 +98,12 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
+      - name: Cache Playwright browsers (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
       - name: Cache Playwright browsers (Windows)
         if: runner.os == 'Windows'
         uses: actions/cache@v4
@@ -108,15 +114,13 @@ jobs:
         working-directory: ./dashboard
       - run: npx playwright install chromium
         working-directory: ./dashboard
-      - name: Start API server and run Playwright E2E (Linux)
-        if: runner.os == 'Linux'
+      - name: Start API server and run Playwright E2E (Linux & macOS)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          TMP_DB="$(mktemp -u)/docgraph-e2e.db"
-          mkdir -p "$(dirname "$TMP_DB")"
-          export DOCGRAPH_DB="$TMP_DB"
+          export DOCGRAPH_DB="${RUNNER_TEMP}/docgraph-e2e.db"
           python -c "import os; from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo', db_path=os.environ['DOCGRAPH_DB'])"
-          python -m uvicorn docgraph.api.main:app --port 8000 >/tmp/uvicorn.log 2>&1 &
+          python -m uvicorn docgraph.api.main:app --port 8000 >"${RUNNER_TEMP}/uvicorn.log" 2>&1 &
           API_PID=$!
           trap "kill $API_PID 2>/dev/null || true" EXIT
           for i in $(seq 1 30); do
@@ -128,7 +132,7 @@ jobs:
           done
           if ! curl -sf http://localhost:8000/api/health >/dev/null; then
             echo "API failed health check"
-            cat /tmp/uvicorn.log || true
+            cat "${RUNNER_TEMP}/uvicorn.log" || true
             exit 1
           fi
           cd dashboard

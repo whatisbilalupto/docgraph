@@ -262,7 +262,7 @@ def test_api_multipart_upload_and_mock_dita_ot_build(tmp_path: Path, monkeypatch
     # Mock DITA-OT build
     build_resp = client.post("/api/build", json={"rebuild_impacted": True, "format": "html5"})
     assert build_resp.status_code == 200
-    assert build_resp.json().get("status") in {"ok", "success", "completed", "passed", "mocked"}
+    assert build_resp.json().get("status") in {"success", "warning", "skipped"}
 
 
 @pytest.mark.parametrize(

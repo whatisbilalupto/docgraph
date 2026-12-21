@@ -112,6 +112,9 @@ def create_suite_fixtures(base_dir: Path) -> dict[str, Path]:
 if __name__ == "__main__":
     import sys
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("tests/fixtures/generated")
     created = create_suite_fixtures(out)
     for k, v in created.items():

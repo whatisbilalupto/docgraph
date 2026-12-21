@@ -80,6 +80,7 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=4096
       PLAYWRIGHT_WORKERS: 1
+      PYTHONUTF8: "1"
       DOCGRAPH_REPO: examples/nimbusx-demo
       DOCGRAPH_REPOS_CONFIG: examples/federation-demo/repos.yaml
       DITA_OT_MOCK: "true"

@@ -118,8 +118,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          export DOCGRAPH_DB="${RUNNER_TEMP}/docgraph-e2e.db"
-          python -c "import os; from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo', db_path=os.environ['DOCGRAPH_DB'])"
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
           python -m uvicorn docgraph.api.main:app --port 8000 >"${RUNNER_TEMP}/uvicorn.log" 2>&1 &
           API_PID=$!
           trap "kill $API_PID 2>/dev/null || true" EXIT
@@ -143,8 +142,7 @@ jobs:
         run: |
           $tmpDir = Join-Path $env:RUNNER_TEMP "docgraph-e2e"
           New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-          $env:DOCGRAPH_DB = Join-Path $tmpDir "docgraph-e2e.db"
-          python -c "import os; from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo', db_path=os.environ['DOCGRAPH_DB'])"
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
           $logOut = Join-Path $tmpDir "uvicorn.out.log"
           $logErr = Join-Path $tmpDir "uvicorn.err.log"
           $proc = Start-Process -FilePath "python" -ArgumentList "-m","uvicorn","docgraph.api.main:app","--port","8000" -RedirectStandardOutput $logOut -RedirectStandardError $logErr -PassThru -NoNewWindow

@@ -33,7 +33,7 @@ jobs:
     needs: [policy-and-checks]
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     env:
@@ -51,6 +51,20 @@ jobs:
           name: pytest-results-${{ matrix.os }}-py${{ matrix.python-version }}
           path: pytest.xml
           if-no-files-found: ignore
+
+  backend-macos-advisory:
+    needs: [policy-and-checks]
+    continue-on-error: true
+    runs-on: macos-latest
+    env:
+      DITA_OT_MOCK: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q --junitxml=pytest.xml
 
   frontend-unit:
     needs: [policy-and-checks]

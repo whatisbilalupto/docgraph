@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from docgraph.automations.code_graph import resolve_docs_for_symbols
 from docgraph.automations.models import (
     ApprovalRequiredError,
     AutomationConfig,
@@ -32,6 +33,7 @@ __all__ = [
     "get_due_automations",
     "matches_cron",
     "reject_automation_run",
+    "resolve_docs_for_symbols",
     "run_changelog_generation",
     "run_self_heal_from_feedback",
     "run_update_from_code",

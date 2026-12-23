@@ -1328,18 +1328,187 @@ def readiness(
 
 
 @app.command()
+def census(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the documentation repository.",
+    ),
+    write: bool = typer.Option(
+        False,
+        "--write",
+        help="Write committable docgraph.json (never stores credentials).",
+    ),
+    repo_id: Optional[str] = typer.Option(
+        None,
+        "--repo-id",
+        help="Stable repository identifier for docgraph.json.",
+    ),
+    backend: str = typer.Option(
+        "sqlite",
+        "--backend",
+        help="Default graph backend: 'sqlite' or 'remote'.",
+    ),
+    link_code_repo: list[str] = typer.Option(
+        [],
+        "--link-code-repo",
+        help="Linked code repository identifier or credential-free URL (repeatable).",
+    ),
+    code_graph_url: Optional[str] = typer.Option(
+        None,
+        "--code-graph-url",
+        help="Optional external SpannerCG-compatible HTTP endpoint.",
+    ),
+    code_graph_path: Optional[str] = typer.Option(
+        None,
+        "--code-graph-path",
+        help="Optional repo-relative JSON symbol-to-doc index path.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print census result as JSON to stdout.",
+    ),
+) -> None:
+    """Detect DITA/MD/MDX/OpenAPI files, filter noise/drafts, and optionally write docgraph.json."""
+    from docgraph.indexer.census import run_corpus_census
+
+    cg: dict[str, str] = {}
+    if code_graph_url:
+        cg["url"] = code_graph_url
+    if code_graph_path:
+        cg["path"] = code_graph_path
+    try:
+        res = run_corpus_census(
+            repo,
+            repo_id=repo_id,
+            linked_code_repos=list(link_code_repo) or None,
+            code_graph=cg or None,
+            backend=backend,
+            write_config=write,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+        return
+
+    cfg = res["config"]
+    typer.echo(
+        f"Census for {cfg['repoId']} (backend={cfg['backend']}): "
+        f"total={cfg['totalFiles']} skipped_drafts={cfg['skippedDrafts']} counts={cfg['corpusCounts']}"
+    )
+    if res["written"]:
+        typer.echo(f"Wrote {res['config_path']}")
+
+
+def _run_mcp_installer(
+    repo: Path,
+    target: str,
+    mode: str,
+    backend: str,
+    remote_url: Optional[str],
+    dry_run: bool,
+    json_output: bool,
+) -> None:
+    from docgraph.mcp.installer import configure_mcp_clients
+
+    try:
+        res = configure_mcp_clients(
+            repo_path=repo,
+            targets=target,
+            mode=mode,
+            backend=backend,
+            remote_url=remote_url,
+            dry_run=dry_run,
+        )
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(json.dumps(res, indent=2))
+        return
+
+    action = "Would configure" if dry_run else "Configured"
+    typer.echo(f"{action} {', '.join(res['servers'])} ({res['backend']}) for:")
+    for name, info in res["targets"].items():
+        typer.echo(f"  - {name}: {info['path']}")
+
+
+@app.command()
+def install(
+    repo: Path = typer.Option(Path("."), "--repo", "-r", help="Documentation repository path."),
+    target: str = typer.Option(
+        "all",
+        "--target",
+        "-t",
+        help="Target client(s): all, antigravity, claude, cursor, codex (comma-separated allowed).",
+    ),
+    mode: str = typer.Option("both", "--mode", help="MCP mode: reader, authoring, or both."),
+    backend: str = typer.Option("sqlite", "--backend", help="Graph backend: sqlite or remote."),
+    remote_url: Optional[str] = typer.Option(None, "--remote-url", help="Remote graph API URL."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview config changes without writing files."),
+    json_output: bool = typer.Option(False, "--json", help="Print result as JSON."),
+) -> None:
+    """Auto-configure DocGraph Reader & Authoring MCP servers for Antigravity, Claude Code, Cursor, and Codex CLI."""
+    _run_mcp_installer(repo, target, mode, backend, remote_url, dry_run, json_output)
+
+
+@app.command()
+def connect(
+    repo: Path = typer.Option(Path("."), "--repo", "-r", help="Documentation repository path."),
+    target: str = typer.Option(
+        "all",
+        "--target",
+        "-t",
+        help="Target client(s): all, antigravity, claude, cursor, codex (comma-separated allowed).",
+    ),
+    mode: str = typer.Option("both", "--mode", help="MCP mode: reader, authoring, or both."),
+    backend: str = typer.Option("sqlite", "--backend", help="Graph backend: sqlite or remote."),
+    remote_url: Optional[str] = typer.Option(None, "--remote-url", help="Remote graph API URL."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview config changes without writing files."),
+    json_output: bool = typer.Option(False, "--json", help="Print result as JSON."),
+) -> None:
+    """Alias for `docgraph install`: auto-configure DocGraph MCP servers into AI coding clients."""
+    _run_mcp_installer(repo, target, mode, backend, remote_url, dry_run, json_output)
+
+
+@app.command()
 def mcp(
     mode: str = typer.Option(
         "reader",
         "--mode",
         help="MCP server mode: 'reader' (read-only tools) or 'authoring' (includes approval-gated writes).",
     ),
+    backend: str = typer.Option(
+        "sqlite",
+        "--backend",
+        help="Graph storage backend: 'sqlite' (default local) or 'remote' (shared HTTP/SQL store).",
+    ),
+    remote_url: Optional[str] = typer.Option(
+        None,
+        "--remote-url",
+        help="Remote graph gateway URL when --backend remote is selected.",
+    ),
 ) -> None:
     """Start the DocGraph MCP JSON-RPC 2.0 stdio server."""
+    import os
+
     norm_mode = mode.strip().lower()
     if norm_mode not in {"reader", "authoring"}:
         typer.echo(f"Error: Invalid --mode '{mode}'. Expected 'reader' or 'authoring'.")
         raise typer.Exit(code=1)
+    norm_backend = backend.strip().lower()
+    if norm_backend not in {"sqlite", "remote"}:
+        typer.echo(f"Error: Invalid --backend '{backend}'. Expected 'sqlite' or 'remote'.")
+        raise typer.Exit(code=1)
+    os.environ["DOCGRAPH_BACKEND"] = norm_backend
+    if remote_url:
+        os.environ["DOCGRAPH_REMOTE_URL"] = remote_url
     serve_stdio(mode=norm_mode)
 
 

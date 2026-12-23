@@ -17,6 +17,7 @@ import yaml
 
 from docgraph.agent.client import LLMClient
 from docgraph.agent.config import LLMConfig, LLMProvider, parse_llm_config_dict
+from docgraph.automations.code_graph import resolve_docs_for_symbols
 from docgraph.automations.models import ApprovalRequiredError, AutomationRunResult
 from docgraph.automations.store import AutomationStore
 from docgraph.graph import GraphStore, normalize_path
@@ -365,8 +366,22 @@ def run_update_from_code(
     ]
     search_terms = list(dict.fromkeys([*removed_ids, *added_ids, *file_stems]))
 
+    # Cross-graph code-to-doc edge lookup (from docgraph.json codeGraph)
+    code_graph_hits = resolve_docs_for_symbols([*changed_files, *search_terms], repo_root)
+    code_graph_docs = {
+        normalize_path(h["doc_path"]) for h in code_graph_hits if h.get("doc_path")
+    }
+    code_graph_symbols_by_doc: dict[str, list[str]] = {}
+    for h in code_graph_hits:
+        doc_fp = normalize_path(h.get("doc_path", ""))
+        if doc_fp:
+            code_graph_symbols_by_doc.setdefault(doc_fp, []).append(h["symbol"])
+
     topics = _load_graph_topics(db_path)
     doc_files = list(dict.fromkeys([normalize_path(t["file_path"]) for t in topics if t.get("file_path")]))
+    for cg_fp in sorted(code_graph_docs):
+        if cg_fp not in doc_files:
+            doc_files.append(cg_fp)
     for disk_fp in _iter_repo_doc_files(repo_root):
         if disk_fp not in doc_files:
             doc_files.append(disk_fp)
@@ -404,8 +419,9 @@ def run_update_from_code(
         matched_added = [tok for tok in added_ids if tok in text]
         matched_stems = [stem for stem in file_stems if re.search(rf"\b{re.escape(stem)}\b", low_text, re.IGNORECASE)]
         directly_changed = rel_fp in changed_files
+        linked_via_code_graph = rel_fp in code_graph_docs
 
-        if not (matched_removed or matched_added or matched_stems or directly_changed):
+        if not (matched_removed or matched_added or matched_stems or directly_changed or linked_via_code_graph):
             continue
 
         meta = topic_meta.get(rel_fp, {})

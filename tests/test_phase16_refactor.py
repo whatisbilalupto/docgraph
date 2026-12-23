@@ -537,13 +537,13 @@ def test_api_merge_role_and_approval_enforcement(tmp_path: Path) -> None:
 
 
 def test_dashboard_refactor_page_exists_and_builds() -> None:
-    """dashboard/src/pages/RefactorPage.jsx exists, is wired into App.jsx, and `npm run build` succeeds."""
-    refactor_page = DASHBOARD_SRC / "pages" / "RefactorPage.jsx"
-    assert refactor_page.is_file(), f"Missing {refactor_page}"
+    """Streamlined v4 workbench pages exist, are wired into App.jsx, and `npm run build` succeeds."""
+    workbench_page = DASHBOARD_SRC / "pages" / "WorkbenchPage.jsx"
+    assert workbench_page.is_file(), f"Missing {workbench_page}"
 
     app_jsx = DASHBOARD_SRC / "App.jsx"
     assert app_jsx.is_file()
-    assert "RefactorPage" in app_jsx.read_text(encoding="utf-8")
+    assert "WorkbenchPage" in app_jsx.read_text(encoding="utf-8")
 
     if not (DASHBOARD_DIR / "node_modules").is_dir():
         pytest.skip("dashboard/node_modules not installed in Python-only CI job (covered by frontend-unit)")

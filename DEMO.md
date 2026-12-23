@@ -1,120 +1,116 @@
-# DocGraph Demo & Run Guide (NimbusX)
+# DocGraph v4 — Documentation.AI Workbench Demo Walkthrough
 
-This guide walks through running **DocGraph** end-to-end against the **NimbusX** 500-topic DITA demo repository (`examples/nimbusx-demo/`).
+This guide walks through the streamlined **DocGraph v4** platform end to end with the bundled `examples/nimbusx-demo/` corpus (zero external API keys required — works 100% offline).
 
 ---
 
 ## 1. Prerequisites
 
-- **Python 3.11+** (`3.12` recommended)
-- **Node.js 18+** (for the React Flow dashboard)
-- **Git** (used for incremental diff indexing and safe PR branch creation)
-- **Ollama** (optional, for local LLM mode) — OR use **Rule-based mode** (no LLM required, 100% offline)
+- Python `3.11+` with DocGraph dependencies installed (`pip install -r requirements.txt`)
+- Node.js `20+` for the React workbench (`cd dashboard && npm install`)
+- Optional: Ollama (`llama3.1:8b`), LM Studio, vLLM, or Rust (`cargo`) for `crates/docgraph-core/`
 
 ---
 
-## 2. Quick Start — 5 Minutes (No LLM)
+## 2. Quick Start
 
 ```bash
-git clone <repo>
-cd docgraph
-pip install -e .
+# 1. Index the NimbusX demo repository
 docgraph index --repo examples/nimbusx-demo
-docgraph impact --change examples/nimbusx-demo/change-deprecate-v2.yaml --repo examples/nimbusx-demo
-docgraph apply --change examples/nimbusx-demo/change-deprecate-v2.yaml --repo examples/nimbusx-demo --dry-run
+
+# 2. Start the FastAPI backend (:8000) with mock DITA-OT enabled
+DITA_OT_MOCK=true uvicorn docgraph.api.main:app --port 8000
+
+# 3. In a second terminal, start the React workbench (:5173)
+cd dashboard && npm run dev
 ```
+
+Open **http://localhost:5173**.
 
 ---
 
 ## 3. Full Demo — CLI
 
 ```bash
-# Demo 1: Deprecate v2 (Mode B: keep file, add warning banner, move to archive-2.0.ditamap, fix xrefs, flag conrefs)
-docgraph impact --change examples/deprecate-v2.yaml --repo examples/nimbusx-demo --output impact-deprecate.json
-docgraph apply --change examples/deprecate-v2.yaml --repo examples/nimbusx-demo --dry-run
-
-# Demo 2: Command change --output -> --format
-docgraph impact --change examples/command-change.yaml --repo examples/nimbusx-demo
-
-# Demo 3: New topic placement (blocks duplicates >0.85, proposes top 2 maps + position)
-docgraph placement --new-topic examples/new-topic-install-k8s.dita --repo examples/nimbusx-demo
-
-# Demo 4: Health checks (20 intentional orphans, 5 intentional broken xrefs)
+docgraph index --repo examples/nimbusx-demo
+docgraph readiness --repo examples/nimbusx-demo --json
+docgraph impact --repo examples/nimbusx-demo --change examples/nimbusx-demo/change-deprecate-v2.yaml
+docgraph apply --repo examples/nimbusx-demo --change examples/nimbusx-demo/change-deprecate-v2.yaml --dry-run
+docgraph placement examples/new-topic-install-k8s.dita --repo examples/nimbusx-demo
 docgraph orphans --repo examples/nimbusx-demo
 docgraph validate --repo examples/nimbusx-demo
+
+# Dual MCP modes
+docgraph mcp --mode reader      # read-only search_docs + get_section
+docgraph mcp --mode authoring   # full propose/impact/draft/validate tools
 ```
 
 ---
 
-## 4. Full Demo — Dashboard
+## 4. Full Demo — Dashboard (7-Page Documentation.AI Workbench)
 
-```bash
-# Terminal 1: API
-uvicorn docgraph.api.main:app --reload --port 8000
+### A. Workbench — Slash-Command Block Editor & In-Editor AI (`/`)
+1. Pick any `.dita` topic from the left tree.
+2. Type `/` to open the slash-command menu (`/callout`, `/codegroup`, `/steps`, `/api`, `/conref`, `/heading`, `/note`).
+3. Toggle **Edit / Split / Preview** for live safe rendering.
+4. Run an **In-Editor AI** action (`Draft`, `Rewrite`, `Generate from code`, `Review`) — uses Ollama if reachable, or deterministic `rule-based` fallback offline.
+5. Click **Save** (sends explicit `approval: true` to `PUT /api/topic`).
 
-# Terminal 2: Dashboard
-cd dashboard && npm install && npm run dev
-```
+### B. Knowledge Graph (`/graph`)
+- Switch between **OWL Graph** (VOWL SVG + violet orphan ring), **Globe** (3D canvas projection), and **2D Flat** (`@xyflow/react`).
 
-1. Open `http://localhost:5173`.
-2. **Graph Explorer**: Search `"nimbusx deploy"` -> view 1-hop / 2-hop graph, click any node to inspect metadata/links, click any edge to see `edge_type`, `source_file`, and `line`.
-3. **Changes**: Select or paste `deprecate-v2.yaml` -> view impacted topics & pie chart -> click **[Preview PR]** or **[Approve]** -> PR branch created (split at 50 files max).
-4. **Health**: View **20 orphans**, **5 broken links**, **10 duplicates**, and **unused keys**.
+### C. Automations & Approval Inbox (`/automations`)
+- Create triggers (`cron`, `webhook`, `feedback`, `changelog`), run manually with a code diff or ticket list, review **Changed / Already Covered / Why**, and click **Accept & Approve** (`approval: true`) or **Reject**.
+
+### D. OpenAPI Import & Interactive Playground (`/playground`)
+- Import `openapi.yaml` / `openapi.json`, generate DITA `<reference>` or MDX docs (`approval: true`), and run live **Try It** requests (SSRF-guarded by default unless `DOCGRAPH_ALLOW_LOCAL_PLAYGROUND=true`).
+
+### E. Insights, Agent Readiness & `llms.txt` (`/insights`)
+- Click **Compute Score** for the **Agent Readiness Score (0–100)** across 5 dimensions.
+- Preview, copy, or download **`llms.txt`** and **`llms-full.txt`**.
+- Review page views, helpfulness ratings, low-confidence **Ask AI** content gaps, and audit activity.
+
+### F. Guardrails (`/guardrails`) & Settings (`/settings`)
+- Manage Styleguide, Accessibility, and Inclusiveness policies (`Warn | Block`) and upload YAML/JSON/MD rulesets.
+- Connect repos, configure LLM providers (canonical **`rule-based`** offline mode), and copy **Dual MCP** JSON snippets.
 
 ---
 
-## 5. Full Demo — Local LLM (Ollama)
+## 5. Local LLM (Ollama)
 
 ```bash
-# Install Ollama: https://ollama.com
 ollama pull llama3.1:8b
-ollama serve
+ollama pull nomic-embed-text
 ```
 
-- **Option A (Dashboard UI)**: Go to **Settings -> LLM** -> Provider: `Ollama`, Base URL: `http://localhost:11434/v1`, Model: `llama3.1:8b` -> click **Test Connection** -> **Save**.
-- **Option B (Config file)**:
+Select **Ollama** in **Settings** (`http://localhost:11434/v1`, model `llama3.1:8b`) or leave in **`rule-based`** offline mode.
+
+## 6. LM Studio / vLLM
+
+Switch Provider in **Settings** to **LM Studio** (`http://localhost:1234/v1`) or **vLLM** (`http://localhost:8001/v1`).
+
+---
+
+## 7. Hybrid Rust Core (`crates/docgraph-core/`)
+
+When built with Cargo (`cargo build --release --manifest-path crates/docgraph-core/Cargo.toml`):
 
 ```bash
-cp config/llm.yaml.example config/llm.yaml
-# Edit provider: ollama (default)
+docgraph-mcp-rs mcp --mode reader --db examples/nimbusx-demo/.docgraph/docgraph.db
+docgraph-mcp-rs scan --repo examples/nimbusx-demo
+docgraph-mcp-rs llms --db examples/nimbusx-demo/.docgraph/docgraph.db
 ```
 
-Then in **Changes -> AI Change Assistant**, type:
-`"Deprecate NimbusX v2, move to v3, EOL Dec 31"`
-The agent proposes an editable `change.yaml` draft (never editing files directly) until you click **Approve**.
+When `docgraph-mcp-rs` is not on `PATH`, DocGraph transparently falls back to pure Python.
 
 ---
 
-## 6. Full Demo — LM Studio / vLLM
+## 8. Troubleshooting
 
-- **LM Studio**: Start local server on `http://localhost:1234`, load a model (e.g. `qwen2.5-7b-instruct`), and set Provider to `lm-studio` in **Settings**.
-- **vLLM**: Run `vllm serve <model> --port 8001`, and set Provider to `vllm` with Base URL `http://localhost:8001/v1` in **Settings**.
+- **Database not found:** Run `docgraph index --repo examples/nimbusx-demo` first.
+- **LLM unreachable:** DocGraph automatically falls back to deterministic `rule-based` mode with an inline banner.
+- **Playwright SSRF guard:** Localhost targets in `/api/openapi/try` require `DOCGRAPH_ALLOW_LOCAL_PLAYGROUND=true`.
 
----
+## 9. Demo Video
 
-## 7. Troubleshooting
-
-| Symptom | Resolution |
-| --- | --- |
-| Ollama not reachable | Check `ollama serve` is running on `11434`, or switch to **Rule-based** mode in Settings (system continues without crashing). |
-| Dashboard blank | Verify FastAPI is running on port `8000` (`uvicorn docgraph.api.main:app --port 8000`) and check browser CORS/proxy logs. |
-| Index slow | Re-run `docgraph index --repo <path>` without `--full` to use incremental `git diff` + 1-hop re-parsing. |
-| Tests failing | Run `pytest -q -k phase10` (or `phase0`..`phase15`) to isolate the failing phase. |
-
----
-
-## 8. What to Show in Demo Video
-
-- **00:00** — Graph Explorer with 500+ NimbusX nodes (paginated `<=200` nodes/view, status colors)
-- **01:00** — Impact analysis for `deprecate-v2.yaml` returning 80+ impacted topics
-- **02:00** — Approve PR -> Mode B deprecation banner + `archive-2.0.ditamap` + PR batching
-- **03:00** — Command change (`--output` -> `--format`) classification (`task` auto-fix, `error` keep-as-is, `screenshot`, `keydef`, `conref`)
-- **04:00** — AI chat with local Ollama LLM proposing `change.yaml` draft with hallucination/approval guardrails
-
----
-
-## 9. V2 Features Demo
-
-Ready for **DocGraph V2** (Topic Split & Merge, GitHub/GitLab PR Bot, DITA-OT Build Bridge, Semantic Embeddings, Translation Impact, RBAC Approval Chains, and Multi-Repo Federation)?
-
-See the complete [DocGraph Admin Guide & 4K Video Tutorials](https://whatisbilalupto.github.io/docgraph/) for step-by-step V2 and V3 Governance walkthroughs and upgrade instructions.
+See the [DocGraph Admin Guide & 4K Video Tutorials](https://whatisbilalupto.github.io/docgraph/).

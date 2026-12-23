@@ -8,7 +8,7 @@ from typing import Any
 
 from lxml import etree
 
-from docgraph.ditaval.parser import localname, make_secure_xml_parser
+from docgraph.parser.dita_parser import localname, make_secure_xml_parser
 from docgraph.validator.validator import DitaValidator
 
 

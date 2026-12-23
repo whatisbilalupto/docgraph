@@ -18,6 +18,16 @@ V2_TABLES: tuple[str, ...] = (
     "approvals",
 )
 
+V4_TABLES: tuple[str, ...] = (
+    "automations",
+    "automation_runs",
+    "feedback",
+    "ask_ai_logs",
+    "readiness_scores",
+    "page_views",
+    "openapi_specs",
+)
+
 V2_TRIGGERS: tuple[str, ...] = (
     "prevent_approvals_update",
     "prevent_approvals_delete",
@@ -62,6 +72,8 @@ class MigrationResult:
     v2_tables_existing: list[str] = field(default_factory=list)
     v2_triggers_created: list[str] = field(default_factory=list)
     v2_triggers_existing: list[str] = field(default_factory=list)
+    v4_tables_created: list[str] = field(default_factory=list)
+    v4_tables_existing: list[str] = field(default_factory=list)
     change_files_checked: list[dict[str, Any]] = field(default_factory=list)
     config_status: dict[str, dict[str, Any]] = field(default_factory=dict)
     ok: bool = True
@@ -164,6 +176,51 @@ def _check_v2_configs(repo: Path) -> dict[str, dict[str, Any]]:
     return status
 
 
+def _ensure_legacy_translation_tables(conn: sqlite3.Connection) -> None:
+    """Create legacy translation tables inline for V1->V2 backwards compatibility."""
+    with conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS translation_status (
+                element_id TEXT NOT NULL,
+                topic_id TEXT NOT NULL DEFAULT '',
+                file_path TEXT NOT NULL DEFAULT '',
+                language TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'valid',
+                last_change_id TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT '',
+                source_text TEXT NOT NULL DEFAULT '',
+                target_text TEXT NOT NULL DEFAULT '',
+                xliff_file TEXT NOT NULL DEFAULT '',
+                xliff_version TEXT NOT NULL DEFAULT '1.2',
+                PRIMARY KEY (element_id, language)
+            );
+
+            CREATE TABLE IF NOT EXISTS translation_impacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                change_id TEXT NOT NULL,
+                element_id TEXT NOT NULL,
+                topic_id TEXT NOT NULL DEFAULT '',
+                file_path TEXT NOT NULL DEFAULT '',
+                languages_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'invalid',
+                report_markdown TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT '',
+                UNIQUE(change_id, element_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_translation_status_topic
+                ON translation_status(topic_id);
+            CREATE INDEX IF NOT EXISTS idx_translation_status_lang
+                ON translation_status(language);
+            CREATE INDEX IF NOT EXISTS idx_translation_status_state
+                ON translation_status(status);
+            CREATE INDEX IF NOT EXISTS idx_translation_impacts_change
+                ON translation_impacts(change_id);
+            """
+        )
+
+
 def migrate_v1_to_v2(
     repo_path: Path | str,
     db_path: Path | str | None = None,
@@ -207,14 +264,13 @@ def migrate_v1_to_v2(
         if not dry_run:
             from docgraph.auth.rbac import ensure_rbac_tables
             from docgraph.bot.webhook import BotRunStore
-            from docgraph.i18n.tracking import _ensure_translation_tables
             from docgraph.publish.dita_ot import BuildReportStore
             from docgraph.semantic.embeddings import _ensure_embeddings_table
 
             _ensure_embeddings_table(conn)
             BotRunStore._ensure_schema(conn)
             BuildReportStore._ensure_schema(conn)
-            _ensure_translation_tables(conn)
+            _ensure_legacy_translation_tables(conn)
             ensure_rbac_tables(conn)
 
             tables_after = _list_sqlite_objects(conn, "table")
@@ -264,5 +320,74 @@ def migrate_v1_to_v2(
         change_files_checked=change_checks,
         config_status=config_status,
         ok=ok,
+        message=msg,
+    )
+
+
+def migrate_to_v4(
+    repo_path: Path | str,
+    db_path: Path | str | None = None,
+    dry_run: bool = False,
+) -> MigrationResult:
+    """Idempotently add the frozen v4 tables without dropping existing data or tables."""
+    from docgraph.graph.store import _V4_SCHEMA_SQL
+
+    repo = Path(repo_path)
+    if not repo.exists() or not repo.is_dir():
+        raise FileNotFoundError(f"Repository path does not exist or is not a directory: '{repo}'")
+
+    resolved_db = Path(db_path) if db_path is not None else (repo / ".docgraph" / "docgraph.db")
+    if not resolved_db.exists() or not resolved_db.is_file():
+        raise FileNotFoundError(
+            f"Graph database not found at '{resolved_db}'. Run 'docgraph index' first."
+        )
+
+    conn = sqlite3.connect(str(resolved_db))
+    conn.row_factory = sqlite3.Row
+    try:
+        tables_before = _list_sqlite_objects(conn, "table")
+        v4_set = set(V4_TABLES)
+        existing_non_v4 = sorted(t for t in tables_before if t not in v4_set)
+        counts_before = _count_table_rows(conn, existing_non_v4)
+
+        v4_existing = [t for t in V4_TABLES if t in tables_before]
+        v4_missing = [t for t in V4_TABLES if t not in tables_before]
+
+        if not dry_run:
+            with conn:
+                conn.executescript(_V4_SCHEMA_SQL)
+            tables_after = _list_sqlite_objects(conn, "table")
+            counts_after = _count_table_rows(conn, existing_non_v4)
+            v4_created = [t for t in v4_missing if t in tables_after]
+        else:
+            counts_after = dict(counts_before)
+            v4_created = list(v4_missing)
+    finally:
+        conn.close()
+
+    data_preserved = counts_before == counts_after
+    if dry_run:
+        msg = (
+            f"DRY-RUN v4 migration: would create {len(v4_created)} table(s); "
+            f"{len(v4_existing)} already present; existing rows intact ({sum(counts_before.values())} total)."
+        )
+    else:
+        msg = (
+            f"Migrated to v4: created {len(v4_created)} table(s); "
+            f"{len(v4_existing)} already present; existing rows preserved ({sum(counts_after.values())} total)."
+        )
+
+    return MigrationResult(
+        source_version="v3",
+        target_version="v4",
+        repo_path=str(repo),
+        db_path=str(resolved_db),
+        dry_run=dry_run,
+        v1_row_counts_before=counts_before,
+        v1_row_counts_after=counts_after,
+        data_preserved=data_preserved,
+        v4_tables_created=v4_created,
+        v4_tables_existing=v4_existing,
+        ok=data_preserved,
         message=msg,
     )

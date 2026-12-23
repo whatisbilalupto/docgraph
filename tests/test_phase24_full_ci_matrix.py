@@ -280,7 +280,9 @@ def test_e_f_autofix_and_build_export(tmp_path: Path, monkeypatch: pytest.Monkey
     assert b_ok.status_code == 200
     b_bad = client.post("/api/build", json={"map": "missing.ditamap", "format": "html5"})
     assert b_bad.status_code in (400, 404)
-    exp = client.get("/api/translation-export")
+    # Pruned i18n export returns 404; replaced in v4 by /api/llms.txt export
+    assert client.get("/api/translation-export").status_code == 404
+    exp = client.get("/api/llms.txt")
     assert exp.status_code == 200
 
 

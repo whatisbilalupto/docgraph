@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { docgraphClient } from "../api.js";
+import { docgraphClient } from "../api/docgraphClient.ts";
 import {
   mergeGuardrailRules,
   parseGuardrailFile,

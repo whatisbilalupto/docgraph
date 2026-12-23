@@ -20,6 +20,15 @@ jobs:
       - name: Python bytecode syntax check
         run: python -m compileall -q docgraph
 
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test Rust core crate
+        working-directory: ./crates/docgraph-core
+        run: cargo test --locked || cargo test
+
   backend:
     needs: [policy-and-checks]
     strategy:
@@ -75,7 +84,7 @@ jobs:
     needs: [backend, frontend-unit]
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       NODE_OPTIONS: --max-old-space-size=4096

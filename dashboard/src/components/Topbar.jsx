@@ -4,10 +4,10 @@ import { isOfflineProvider } from "../api/docgraphClient.ts";
 import { useDocGraph } from "../store/DocGraphContext.jsx";
 
 export default function Topbar({
-  activePage,
   notifications = [],
   onSelectPage,
   onOpenTopicInGraph,
+  onOpenTopicInWorkbench,
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
@@ -36,18 +36,22 @@ export default function Topbar({
   return (
     <header className="h-12 bg-surface border-b border-outline px-4 flex items-center justify-between gap-3 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => onSelectPage && onSelectPage("WorkbenchPage")}
+          className="flex items-center gap-2 shrink-0 text-left"
+        >
           <span className="w-6 h-6 rounded bg-primary flex items-center justify-center text-white text-xs font-bold">
             DG
           </span>
           <span className="text-sm font-semibold text-on-surface tracking-tight">DocGraph</span>
           <span className="text-xs text-on-surface-subtle hidden sm:inline">
-            DITA Knowledge Graph
+            Documentation.AI
           </span>
-        </div>
+        </button>
         <button
           type="button"
-          onClick={() => onSelectPage && onSelectPage("OnboardingPage")}
+          onClick={() => onSelectPage && onSelectPage("SettingsPage", { tab: "Connect" })}
           title="Click to connect or switch repository"
           className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full border border-outline bg-surface-container hover:bg-surface-container-high text-[11px] font-mono text-on-surface-muted transition-colors"
         >
@@ -76,7 +80,8 @@ export default function Topbar({
                   key={node.node_key}
                   type="button"
                   onMouseDown={() => {
-                    onOpenTopicInGraph(node);
+                    if (onOpenTopicInWorkbench) onOpenTopicInWorkbench(node);
+                    else if (onOpenTopicInGraph) onOpenTopicInGraph(node);
                     setSearchOpen(false);
                   }}
                   className="w-full text-left px-3 py-2 text-xs hover:bg-surface-container-high border-b border-outline last:border-b-0"
@@ -137,7 +142,7 @@ export default function Topbar({
                   type="button"
                   onClick={() => {
                     setNotifOpen(false);
-                    onSelectPage("ActivityLogPage");
+                    onSelectPage && onSelectPage("InsightsPage");
                   }}
                   className="text-[11px] text-primary hover:underline"
                 >
@@ -147,9 +152,9 @@ export default function Topbar({
               {notifications.length === 0 ? (
                 <div className="px-2 py-3 text-xs text-on-surface-subtle">No recent events.</div>
               ) : (
-                notifications.slice(0, 5).map((n) => (
+                notifications.slice(0, 5).map((n, i) => (
                   <div
-                    key={n.id}
+                    key={n.id || i}
                     className="px-2 py-1.5 text-xs border-b border-outline last:border-b-0"
                   >
                     <div className="font-medium text-on-surface">{n.action}</div>
@@ -168,7 +173,7 @@ export default function Topbar({
           onClick={openCopilot}
           className="dg-btn-primary h-8 px-2.5 text-xs"
         >
-          AI Copilot
+          Ask AI
           <kbd className="hidden md:inline text-[10px] opacity-80 font-mono ml-1">⌘I</kbd>
         </button>
       </div>

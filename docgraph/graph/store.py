@@ -43,6 +43,112 @@ def _validate_edge_type(edge_type: EdgeType | str) -> str:
         raise ValueError(f"Invalid edge_type '{edge_type}'. Must be one of: {valid}") from exc
 
 
+_V4_SCHEMA_SQL = """
+                CREATE TABLE IF NOT EXISTS automations (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    schedule TEXT NOT NULL DEFAULT '',
+                    source_repo TEXT NOT NULL DEFAULT '',
+                    config_json TEXT NOT NULL DEFAULT '{}',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_run_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS automation_runs (
+                    id TEXT PRIMARY KEY,
+                    automation_id TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    summary_changed TEXT NOT NULL DEFAULT '[]',
+                    summary_covered TEXT NOT NULL DEFAULT '[]',
+                    summary_reason TEXT NOT NULL DEFAULT '',
+                    draft_diff TEXT NOT NULL DEFAULT '',
+                    change_yaml TEXT NOT NULL DEFAULT '',
+                    target_files_json TEXT NOT NULL DEFAULT '[]',
+                    approval_required INTEGER NOT NULL DEFAULT 1,
+                    approved_by TEXT NOT NULL DEFAULT '',
+                    mode TEXT NOT NULL DEFAULT 'rule-based',
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    node_key TEXT NOT NULL DEFAULT '',
+                    file_path TEXT NOT NULL,
+                    version TEXT NOT NULL DEFAULT '',
+                    helpful INTEGER NOT NULL,
+                    comment TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'in-docs',
+                    ticket_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ask_ai_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    query TEXT NOT NULL,
+                    product TEXT NOT NULL DEFAULT '',
+                    version TEXT NOT NULL DEFAULT '',
+                    answer TEXT NOT NULL DEFAULT '',
+                    citations_json TEXT NOT NULL DEFAULT '[]',
+                    confidence REAL NOT NULL DEFAULT 0.0,
+                    is_content_gap INTEGER NOT NULL DEFAULT 0,
+                    mode TEXT NOT NULL DEFAULT 'extractive',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS readiness_scores (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    overall_score INTEGER NOT NULL,
+                    retrievability_score INTEGER NOT NULL,
+                    structure_score INTEGER NOT NULL,
+                    llms_coverage_score INTEGER NOT NULL,
+                    link_health_score INTEGER NOT NULL,
+                    freshness_score INTEGER NOT NULL,
+                    topics_total INTEGER NOT NULL,
+                    topics_in_llms INTEGER NOT NULL,
+                    broken_links INTEGER NOT NULL,
+                    stale_topics INTEGER NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    computed_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS page_views (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    file_path TEXT NOT NULL,
+                    product TEXT NOT NULL DEFAULT '',
+                    version TEXT NOT NULL DEFAULT '',
+                    viewed_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS openapi_specs (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    version TEXT NOT NULL DEFAULT '1.0.0',
+                    spec_format TEXT NOT NULL DEFAULT 'json',
+                    raw_spec TEXT NOT NULL,
+                    generated_files_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL
+                );
+"""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _safe_json_loads(raw: Any, default: Any) -> Any:
+    if raw is None or raw == "":
+        return default
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return default
+
+
 class TraversalResult(dict):
     """Dictionary traversal result whose iteration yields visited_keys."""
 
@@ -172,54 +278,6 @@ class GraphStore:
                     updated_at TEXT NOT NULL DEFAULT ''
                 );
 
-                CREATE TABLE IF NOT EXISTS ditaval_profiles (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    repo_id INTEGER NOT NULL DEFAULT 1,
-                    name TEXT NOT NULL,
-                    file_path TEXT NOT NULL,
-                    conditions TEXT NOT NULL DEFAULT '{}',
-                    UNIQUE(repo_id, file_path)
-                );
-
-                CREATE TABLE IF NOT EXISTS subject_schemes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    repo_id INTEGER NOT NULL DEFAULT 1,
-                    attribute TEXT NOT NULL,
-                    allowed_values TEXT NOT NULL DEFAULT '[]',
-                    file_path TEXT NOT NULL DEFAULT '',
-                    UNIQUE(repo_id, attribute, file_path)
-                );
-
-                CREATE TABLE IF NOT EXISTS visual_baselines (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    repo_id INTEGER NOT NULL DEFAULT 1,
-                    topic_id TEXT NOT NULL,
-                    viewport TEXT NOT NULL DEFAULT '1280x800',
-                    image_path TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    UNIQUE(repo_id, topic_id, viewport)
-                );
-
-                CREATE TABLE IF NOT EXISTS visual_diffs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    repo_id INTEGER NOT NULL DEFAULT 1,
-                    topic_id TEXT NOT NULL,
-                    viewport TEXT NOT NULL DEFAULT '1280x800',
-                    baseline_id INTEGER,
-                    current_path TEXT NOT NULL DEFAULT '',
-                    diff_image_path TEXT NOT NULL DEFAULT '',
-                    diff_score REAL NOT NULL DEFAULT 0.0,
-                    diff_pixels INTEGER NOT NULL DEFAULT 0,
-                    total_pixels INTEGER NOT NULL DEFAULT 0,
-                    threshold REAL NOT NULL DEFAULT 0.1,
-                    passed INTEGER NOT NULL DEFAULT 0,
-                    approved INTEGER NOT NULL DEFAULT 0,
-                    approved_by TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-
                 CREATE TABLE IF NOT EXISTS autofix_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     repo_id INTEGER NOT NULL DEFAULT 1,
@@ -233,36 +291,9 @@ class GraphStore:
                     details_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL
                 );
-
-                CREATE TABLE IF NOT EXISTS collab_comments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    topic_id TEXT NOT NULL,
-                    anchor TEXT NOT NULL DEFAULT '',
-                    author TEXT NOT NULL,
-                    body TEXT NOT NULL,
-                    resolved INTEGER NOT NULL DEFAULT 0,
-                    resolved_by TEXT NOT NULL DEFAULT '',
-                    resolved_at TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS collab_locks (
-                    topic_id TEXT PRIMARY KEY,
-                    owner TEXT NOT NULL,
-                    acquired_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS txn_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    repo_id INTEGER NOT NULL DEFAULT 1,
-                    label TEXT NOT NULL DEFAULT '',
-                    snapshot_json TEXT NOT NULL,
-                    topic_count INTEGER NOT NULL DEFAULT 0,
-                    edge_count INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL
-                );
-
+"""
+                        + _V4_SCHEMA_SQL
+                        + """
                 CREATE INDEX IF NOT EXISTS idx_topics_file_path ON topics(file_path);
                 CREATE INDEX IF NOT EXISTS idx_topics_prod_ver ON topics(product, version);
                 CREATE INDEX IF NOT EXISTS idx_maps_file_path ON maps(file_path);
@@ -1108,6 +1139,317 @@ class GraphStore:
                 self._conn.execute("SELECT COUNT(*) FROM indexed_files").fetchone()[0]
             ),
         }
+
+    # ------------------------------------------------------------------
+    # v4 CRUD helpers (page views, feedback, Ask AI logs, readiness, OpenAPI)
+    # ------------------------------------------------------------------
+
+    def record_page_view(
+        self,
+        file_path: str | Path,
+        product: str = "",
+        version: str = "",
+        viewed_at: str | None = None,
+    ) -> int:
+        """Record a single documentation page view event and return its row id."""
+        norm_file = normalize_path(file_path)
+        if not norm_file:
+            raise ValueError("file_path is required to record a page view")
+        ts = viewed_at or _utc_now_iso()
+
+        def _insert() -> int:
+            cur = self._conn.execute(
+                """
+                INSERT INTO page_views (file_path, product, version, viewed_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (norm_file, str(product or "").strip(), str(version or "").strip(), ts),
+            )
+            return int(cur.lastrowid)
+
+        return self._run_write_tx(_insert)
+
+    def add_feedback(
+        self,
+        file_path: str | Path,
+        helpful: bool | int,
+        *,
+        node_key: str = "",
+        version: str = "",
+        comment: str = "",
+        source: str = "in-docs",
+        ticket_id: str = "",
+        status: str = "open",
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a reader feedback entry and return the stored record."""
+        norm_file = normalize_path(file_path)
+        if not norm_file:
+            raise ValueError("file_path is required to add feedback")
+        ts = created_at or _utc_now_iso()
+        helpful_int = 1 if helpful else 0
+
+        def _insert() -> int:
+            cur = self._conn.execute(
+                """
+                INSERT INTO feedback (
+                    node_key, file_path, version, helpful, comment,
+                    source, ticket_id, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(node_key or "").strip(),
+                    norm_file,
+                    str(version or "").strip(),
+                    helpful_int,
+                    str(comment or ""),
+                    str(source or "in-docs").strip(),
+                    str(ticket_id or "").strip(),
+                    str(status or "open").strip(),
+                    ts,
+                ),
+            )
+            return int(cur.lastrowid)
+
+        row_id = self._run_write_tx(_insert)
+        row = self._conn.execute("SELECT * FROM feedback WHERE id = ?", (row_id,)).fetchone()
+        return dict(row) if row is not None else {}
+
+    def list_feedback(
+        self,
+        *,
+        file_path: str | Path | None = None,
+        status: str | None = None,
+        helpful: bool | int | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """List feedback entries ordered newest first with optional filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if file_path is not None:
+            clauses.append("file_path = ?")
+            params.append(normalize_path(file_path))
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(str(status).strip())
+        if helpful is not None:
+            clauses.append("helpful = ?")
+            params.append(1 if helpful else 0)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, int(limit)))
+        rows = self._conn.execute(
+            f"SELECT * FROM feedback {where} ORDER BY id DESC LIMIT ?",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def log_ask_ai(
+        self,
+        query: str,
+        *,
+        product: str = "",
+        version: str = "",
+        answer: str = "",
+        citations: list[Any] | None = None,
+        confidence: float = 0.0,
+        is_content_gap: bool | int = False,
+        mode: str = "extractive",
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Log an Ask AI query/answer event and return the stored record."""
+        q_text = str(query or "").strip()
+        if not q_text:
+            raise ValueError("query is required to log an Ask AI entry")
+        ts = created_at or _utc_now_iso()
+        citations_json = json.dumps(citations if citations is not None else [])
+        gap_int = 1 if is_content_gap else 0
+
+        def _insert() -> int:
+            cur = self._conn.execute(
+                """
+                INSERT INTO ask_ai_logs (
+                    query, product, version, answer, citations_json,
+                    confidence, is_content_gap, mode, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    q_text,
+                    str(product or "").strip(),
+                    str(version or "").strip(),
+                    str(answer or ""),
+                    citations_json,
+                    float(confidence),
+                    gap_int,
+                    str(mode or "extractive").strip(),
+                    ts,
+                ),
+            )
+            return int(cur.lastrowid)
+
+        row_id = self._run_write_tx(_insert)
+        row = self._conn.execute("SELECT * FROM ask_ai_logs WHERE id = ?", (row_id,)).fetchone()
+        if row is None:
+            return {}
+        data = dict(row)
+        data["citations"] = _safe_json_loads(data.get("citations_json"), [])
+        return data
+
+    def list_content_gaps(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """List Ask AI log entries flagged as content gaps ordered newest first."""
+        rows = self._conn.execute(
+            """
+            SELECT * FROM ask_ai_logs
+            WHERE is_content_gap = 1
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (max(1, int(limit)),),
+        ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            data["citations"] = _safe_json_loads(data.get("citations_json"), [])
+            results.append(data)
+        return results
+
+    def save_readiness_score(
+        self,
+        *,
+        overall_score: int,
+        retrievability_score: int,
+        structure_score: int,
+        llms_coverage_score: int,
+        link_health_score: int,
+        freshness_score: int,
+        topics_total: int,
+        topics_in_llms: int,
+        broken_links: int,
+        stale_topics: int,
+        details: dict[str, Any] | None = None,
+        computed_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist an AI readiness score snapshot and return the stored record."""
+        ts = computed_at or _utc_now_iso()
+        details_json = json.dumps(details if details is not None else {}, sort_keys=True)
+
+        def _insert() -> int:
+            cur = self._conn.execute(
+                """
+                INSERT INTO readiness_scores (
+                    overall_score, retrievability_score, structure_score,
+                    llms_coverage_score, link_health_score, freshness_score,
+                    topics_total, topics_in_llms, broken_links, stale_topics,
+                    details_json, computed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(overall_score),
+                    int(retrievability_score),
+                    int(structure_score),
+                    int(llms_coverage_score),
+                    int(link_health_score),
+                    int(freshness_score),
+                    int(topics_total),
+                    int(topics_in_llms),
+                    int(broken_links),
+                    int(stale_topics),
+                    details_json,
+                    ts,
+                ),
+            )
+            return int(cur.lastrowid)
+
+        row_id = self._run_write_tx(_insert)
+        row = self._conn.execute(
+            "SELECT * FROM readiness_scores WHERE id = ?", (row_id,)
+        ).fetchone()
+        if row is None:
+            return {}
+        data = dict(row)
+        data["details"] = _safe_json_loads(data.get("details_json"), {})
+        return data
+
+    def get_latest_readiness_score(self) -> dict[str, Any] | None:
+        """Return the most recently persisted readiness score snapshot, or None."""
+        row = self._conn.execute(
+            "SELECT * FROM readiness_scores ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["details"] = _safe_json_loads(data.get("details_json"), {})
+        return data
+
+    def save_openapi_spec(
+        self,
+        spec_id: str,
+        title: str,
+        raw_spec: str,
+        *,
+        version: str = "1.0.0",
+        spec_format: str = "json",
+        generated_files: list[str] | None = None,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update an OpenAPI spec record and return it."""
+        sid = str(spec_id or "").strip()
+        if not sid:
+            raise ValueError("spec_id is required to save an OpenAPI spec")
+        ts = created_at or _utc_now_iso()
+        gen_json = json.dumps(list(generated_files) if generated_files is not None else [])
+
+        self._run_write_tx(
+            lambda: self._conn.execute(
+                """
+                INSERT INTO openapi_specs (
+                    id, title, version, spec_format, raw_spec, generated_files_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    version = excluded.version,
+                    spec_format = excluded.spec_format,
+                    raw_spec = excluded.raw_spec,
+                    generated_files_json = excluded.generated_files_json,
+                    created_at = excluded.created_at
+                """,
+                (
+                    sid,
+                    str(title or "").strip(),
+                    str(version or "1.0.0").strip(),
+                    str(spec_format or "json").strip(),
+                    str(raw_spec or ""),
+                    gen_json,
+                    ts,
+                ),
+            )
+        )
+        saved = self.get_openapi_spec(sid)
+        assert saved is not None
+        return saved
+
+    def list_openapi_specs(self) -> list[dict[str, Any]]:
+        """List saved OpenAPI specs ordered newest first."""
+        rows = self._conn.execute(
+            "SELECT * FROM openapi_specs ORDER BY created_at DESC, id ASC"
+        ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            data = dict(row)
+            data["generated_files"] = _safe_json_loads(data.get("generated_files_json"), [])
+            results.append(data)
+        return results
+
+    def get_openapi_spec(self, spec_id: str) -> dict[str, Any] | None:
+        """Fetch a single saved OpenAPI spec by id, or None if not found."""
+        row = self._conn.execute(
+            "SELECT * FROM openapi_specs WHERE id = ?",
+            (str(spec_id or "").strip(),),
+        ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["generated_files"] = _safe_json_loads(data.get("generated_files_json"), [])
+        return data
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""

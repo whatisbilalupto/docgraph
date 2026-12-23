@@ -8,12 +8,18 @@ from typing import Any, TextIO
 
 from docgraph import __version__
 from docgraph.intent import IntentValidationError
-from docgraph.mcp.tools import TOOL_DEFINITIONS, call_tool
+from docgraph.mcp.tools import (
+    AUTHORING_TOOL_DEFINITIONS,
+    READER_TOOL_DEFINITIONS,
+    _READER_TOOL_NAMES,
+    call_tool,
+)
 from docgraph.placement import ApprovalRequiredError
 from docgraph.validator import ConcurrentEditError
 
 _SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26")
 _DEFAULT_PROTOCOL_VERSION = "2024-11-05"
+_VALID_MODES = frozenset({"reader", "authoring"})
 
 
 def _jsonrpc_error(
@@ -52,12 +58,24 @@ class DocGraphMCPServer:
     def __init__(
         self,
         *,
+        mode: str = "authoring",
         server_name: str = "docgraph-mcp",
         server_version: str = __version__,
     ) -> None:
+        norm_mode = str(mode or "authoring").strip().lower()
+        if norm_mode not in _VALID_MODES:
+            raise ValueError(
+                f"Invalid MCP server mode '{mode}'. Must be one of: {sorted(_VALID_MODES)}"
+            )
+        self.mode = norm_mode
         self.server_name = server_name
         self.server_version = server_version
         self.initialized = False
+
+    def _active_tool_definitions(self) -> list[dict[str, Any]]:
+        if self.mode == "reader":
+            return READER_TOOL_DEFINITIONS
+        return AUTHORING_TOOL_DEFINITIONS
 
     def handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
         """Process one JSON-RPC 2.0 request and return a response dict, or None for notifications."""
@@ -115,7 +133,7 @@ class DocGraphMCPServer:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "tools": TOOL_DEFINITIONS,
+                    "tools": self._active_tool_definitions(),
                 },
             }
 
@@ -137,6 +155,22 @@ class DocGraphMCPServer:
                 return _jsonrpc_error(
                     req_id, -32602, "Invalid params: 'arguments' must be an object."
                 )
+
+            if self.mode == "reader" and tool_name not in _READER_TOOL_NAMES:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": _tool_result(
+                        {
+                            "error": (
+                                f"Tool '{tool_name}' is not allowed in reader mode. "
+                                f"Allowed tools: {sorted(_READER_TOOL_NAMES)}"
+                            ),
+                            "error_type": "PermissionError",
+                        },
+                        is_error=True,
+                    ),
+                }
 
             try:
                 payload = call_tool(tool_name, arguments)
@@ -190,11 +224,12 @@ def serve_stdio(
     stdout: TextIO | None = None,
     *,
     server: DocGraphMCPServer | None = None,
+    mode: str = "authoring",
 ) -> None:
     """Run the DocGraph MCP JSON-RPC 2.0 server over newline-delimited stdio."""
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
-    srv = server if server is not None else DocGraphMCPServer()
+    srv = server if server is not None else DocGraphMCPServer(mode=mode)
 
     while True:
         raw_line = in_stream.readline()

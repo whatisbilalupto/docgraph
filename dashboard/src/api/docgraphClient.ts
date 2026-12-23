@@ -2,6 +2,8 @@ export type TopicHealth = "healthy" | "warning" | "critical" | "orphan" | "archi
 export type OwlClass = "dita:Map" | "dita:Task" | "dita:Concept" | "dita:Reference";
 export type EdgeKind = "INCLUDES" | "XREFS" | "CONREFS" | "KEYREFS";
 export type GuardrailSeverity = "block" | "warn" | "off";
+export type EditorAiMode = "draft" | "rewrite" | "generate-from-code" | "review";
+export type AutomationTriggerType = "cron" | "webhook" | "feedback" | "changelog";
 
 export interface TopicNode {
   node_key: string;
@@ -84,6 +86,8 @@ export interface CopilotCitation {
   topic_id: string;
   file_path: string;
   node_key?: string;
+  title?: string;
+  snippet?: string;
 }
 
 export interface CopilotMessage {
@@ -92,9 +96,14 @@ export interface CopilotMessage {
   content: string;
   fallbackNotice?: string;
   citations?: CopilotCitation[];
+  confidence?: number;
+  content_gap?: boolean;
+  gap_reason?: string;
+  feedbackSubmitted?: "yes" | "no" | null;
   handoff?: {
-    type: "graph" | "changes";
+    type: "graph" | "changes" | "workbench";
     node_key?: string;
+    file_path?: string;
     hops?: "1-hop" | "2-hop";
     yaml?: string;
   };
@@ -106,6 +115,251 @@ export interface CopilotContextInput {
   model?: string;
   activeNode?: TopicNode | null;
   changeYaml?: string;
+}
+
+// --- v4 Frozen Endpoint Contracts ---
+
+export interface TopicContentResponse {
+  file_path: string;
+  content: string;
+  size_bytes?: number;
+  format?: "dita" | "mdx" | "markdown";
+  title?: string;
+}
+
+export interface SaveTopicPayload {
+  file_path: string;
+  content: string;
+  approval: boolean;
+  actor?: string;
+  change_id?: string;
+}
+
+export interface SaveTopicResponse {
+  saved?: boolean;
+  status?: string;
+  file_path: string;
+  change_id?: string;
+  message?: string;
+}
+
+export interface EditorAiPayload {
+  mode: EditorAiMode;
+  content: string;
+  format?: "dita" | "mdx" | "markdown";
+  prompt?: string;
+  file_path?: string;
+  code_context?: string;
+  provider?: string;
+}
+
+export interface EditorAiResponse {
+  mode: EditorAiMode;
+  suggestion: string;
+  diff?: string;
+  rationale?: string;
+  issues?: { severity?: string; message: string; line?: number }[];
+  provider?: string;
+  offline_fallback?: boolean;
+}
+
+export interface AutomationItem {
+  id: string;
+  name: string;
+  trigger_type: AutomationTriggerType;
+  schedule?: string;
+  event_filter?: string;
+  target_scope?: string;
+  instructions?: string;
+  enabled: boolean;
+  last_run_at?: string;
+  created_at?: string;
+}
+
+export interface CreateAutomationPayload {
+  name: string;
+  trigger_type: AutomationTriggerType;
+  schedule?: string;
+  event_filter?: string;
+  target_scope?: string;
+  instructions?: string;
+  enabled?: boolean;
+}
+
+export interface RunAutomationPayload {
+  code_diff?: string;
+  ticket?: string;
+  context?: string;
+  actor?: string;
+}
+
+export interface AutomationRunSummary {
+  changed?: string[];
+  already_covered?: string[];
+  why?: string;
+}
+
+export interface AutomationRun {
+  id: string;
+  automation_id: string;
+  automation_name?: string;
+  trigger_type?: AutomationTriggerType;
+  status: "pending_approval" | "approved" | "rejected" | "completed" | "skipped" | "failed" | string;
+  summary?: AutomationRunSummary | string;
+  changed?: string[];
+  already_covered?: string[];
+  why?: string;
+  diff?: string;
+  draft_content?: string;
+  target_file?: string;
+  actor?: string;
+  reason?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FeedbackPayload {
+  file_path?: string;
+  topic_id?: string;
+  query?: string;
+  helpful: boolean;
+  comment?: string;
+  source?: "page" | "ask-ai";
+}
+
+export interface PageViewPayload {
+  file_path: string;
+  topic_id?: string;
+  title?: string;
+}
+
+export interface AnalyticsInsights {
+  page_views?: number;
+  total_views?: number;
+  helpful_rate?: number;
+  helpful_count?: number;
+  not_helpful_count?: number;
+  open_feedback?: number;
+  feedback_count?: number;
+  content_gaps?: number;
+  gaps_count?: number;
+  top_pages?: { file_path: string; views: number; helpful_rate?: number }[];
+  recent_feedback?: { id?: string; file_path?: string; helpful: boolean; comment?: string; created_at?: string }[];
+  ask_queries_count?: number;
+  avg_confidence?: number;
+}
+
+export interface AskDocsPayload {
+  query: string;
+  file_path?: string;
+  top_k?: number;
+  provider?: string;
+}
+
+export interface AskDocsResponse {
+  answer: string;
+  confidence?: number;
+  content_gap?: boolean;
+  gap_reason?: string;
+  citations?: CopilotCitation[];
+  sources?: CopilotCitation[];
+  provider?: string;
+  offline_fallback?: boolean;
+}
+
+export interface AskGapItem {
+  id?: string;
+  query: string;
+  confidence?: number;
+  count?: number;
+  reason?: string;
+  status?: string;
+  last_asked_at?: string;
+  created_at?: string;
+}
+
+export interface ReadinessSubScore {
+  key?: string;
+  label: string;
+  score: number;
+  max_score?: number;
+  status?: string;
+  recommendation?: string;
+}
+
+export interface ReadinessReport {
+  score: number;
+  grade?: string;
+  computed_at?: string;
+  sub_scores?: ReadinessSubScore[] | Record<string, number>;
+  dimensions?: ReadinessSubScore[];
+  recommendations?: string[];
+}
+
+export interface OpenApiEndpoint {
+  id?: string;
+  method: string;
+  path: string;
+  summary?: string;
+  description?: string;
+  operation_id?: string;
+  tags?: string[];
+  parameters?: { name: string; in?: string; required?: boolean; schema?: Record<string, unknown> }[];
+  request_body?: Record<string, unknown>;
+}
+
+export interface OpenApiSpec {
+  id: string;
+  name: string;
+  version?: string;
+  base_url?: string;
+  format?: "yaml" | "json";
+  endpoints_count?: number;
+  endpoints?: OpenApiEndpoint[];
+  created_at?: string;
+}
+
+export interface ImportOpenApiPayload {
+  name?: string;
+  content: string;
+  format?: "yaml" | "json";
+}
+
+export interface GenerateOpenApiDocsPayload {
+  format: "dita" | "mdx";
+  endpoint_ids?: string[];
+  output_dir?: string;
+  approval?: boolean;
+  actor?: string;
+}
+
+export interface TryOpenApiPayload {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string | Record<string, unknown> | null;
+}
+
+export interface TryOpenApiResponse {
+  status_code?: number;
+  status?: number;
+  elapsed_ms?: number;
+  headers?: Record<string, string>;
+  body?: unknown;
+  error?: string;
+}
+
+export interface ActivityItem {
+  id?: string | number;
+  timestamp?: string;
+  created_at?: string;
+  action: string;
+  change_id?: string;
+  actor?: string;
+  approved?: boolean;
+  ai_suggestion?: string;
+  human_override?: string;
+  details?: Record<string, unknown>;
 }
 
 const API_BASE = "/api";
@@ -238,12 +492,33 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!resp.ok) {
     const errObj = data as { detail?: string; message?: string };
-    throw new Error(errObj?.detail || errObj?.message || `HTTP ${resp.status}`);
+    const err = new Error(errObj?.detail || errObj?.message || `HTTP ${resp.status}`) as Error & { status?: number };
+    err.status = resp.status;
+    throw err;
   }
   return data as T;
 }
 
+async function requestText(path: string, init?: RequestInit): Promise<string> {
+  const resp = await fetch(`${API_BASE}${path}`, init);
+  const text = await resp.text();
+  if (!resp.ok) {
+    let message = text || `HTTP ${resp.status}`;
+    try {
+      const parsed = JSON.parse(text) as { detail?: string; message?: string };
+      message = parsed?.detail || parsed?.message || message;
+    } catch {
+      // keep raw text
+    }
+    const err = new Error(message) as Error & { status?: number };
+    err.status = resp.status;
+    throw err;
+  }
+  return text;
+}
+
 export const docgraphClient = {
+  // --- Existing Core Methods ---
   async getGraph(params: Record<string, string | number> = {}): Promise<{ nodes: unknown[]; edges: unknown[]; counts?: Record<string, number> }> {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -252,6 +527,16 @@ export const docgraphClient = {
       }
     });
     return requestJson(`/graph${qs.toString() ? `?${qs.toString()}` : ""}`);
+  },
+
+  async listTopics(params: { product?: string; version?: string; status?: string; limit?: number; offset?: number } = {}): Promise<{ total: number; topics: TopicNode[] }> {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        qs.set(k, String(v));
+      }
+    });
+    return requestJson(`/topics${qs.toString() ? `?${qs.toString()}` : ""}`);
   },
 
   async getHealth(includeDuplicates = true): Promise<Record<string, unknown>> {
@@ -304,6 +589,10 @@ export const docgraphClient = {
     });
   },
 
+  async getActivity(limit = 50): Promise<{ items?: ActivityItem[]; activity?: ActivityItem[] }> {
+    return requestJson(`/activity?limit=${limit}`);
+  },
+
   async recordActivity(payload: {
     action: string;
     change_id?: string;
@@ -320,6 +609,169 @@ export const docgraphClient = {
     });
   },
 
+  // --- Workbench & Editor AI Endpoints ---
+  async getTopicContent(filePath: string): Promise<TopicContentResponse> {
+    return requestJson(`/topic/content?file_path=${encodeURIComponent(filePath)}`);
+  },
+
+  async saveTopicContent(payload: SaveTopicPayload): Promise<SaveTopicResponse> {
+    return requestJson("/topic", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async runEditorAi(payload: EditorAiPayload): Promise<EditorAiResponse> {
+    return requestJson("/editor/ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Automations & Approval Inbox Endpoints ---
+  async listAutomations(): Promise<{ automations?: AutomationItem[]; items?: AutomationItem[] } | AutomationItem[]> {
+    return requestJson("/automations");
+  },
+
+  async createAutomation(payload: CreateAutomationPayload): Promise<AutomationItem & { automation?: AutomationItem }> {
+    return requestJson("/automations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteAutomation(id: string): Promise<{ deleted?: boolean; id?: string }> {
+    return requestJson(`/automations/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  async runAutomation(id: string, payload: RunAutomationPayload = {}): Promise<AutomationRun & { run?: AutomationRun }> {
+    return requestJson(`/automations/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listAutomationRuns(): Promise<{ runs?: AutomationRun[]; items?: AutomationRun[] } | AutomationRun[]> {
+    return requestJson("/automations/runs");
+  },
+
+  async approveAutomationRun(runId: string, actor = "human"): Promise<AutomationRun & { run?: AutomationRun; approved?: boolean }> {
+    return requestJson(`/automations/runs/${encodeURIComponent(runId)}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approval: true, actor }),
+    });
+  },
+
+  async rejectAutomationRun(runId: string, reason = ""): Promise<AutomationRun & { run?: AutomationRun; rejected?: boolean }> {
+    return requestJson(`/automations/runs/${encodeURIComponent(runId)}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  // --- Analytics, Feedback, Ask AI & AI Access Endpoints ---
+  async submitFeedback(payload: FeedbackPayload): Promise<{ saved?: boolean; ok?: boolean; id?: string }> {
+    return requestJson("/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async recordPageView(payload: PageViewPayload): Promise<{ recorded?: boolean; ok?: boolean }> {
+    return requestJson("/analytics/view", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getInsights(): Promise<AnalyticsInsights> {
+    return requestJson("/analytics/insights");
+  },
+
+  async askDocs(payload: AskDocsPayload): Promise<AskDocsResponse> {
+    return requestJson("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getAskGaps(): Promise<{ gaps?: AskGapItem[]; items?: AskGapItem[] } | AskGapItem[]> {
+    return requestJson("/ask/gaps");
+  },
+
+  async getLlmsTxt(): Promise<string> {
+    return requestText("/llms.txt");
+  },
+
+  async getLlmsFullTxt(): Promise<string> {
+    return requestText("/llms-full.txt");
+  },
+
+  async generateAiAccess(): Promise<{ generated?: boolean; ok?: boolean; llms_txt?: string; llms_full_txt?: string; files?: string[] }> {
+    return requestJson("/ai-access/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+  },
+
+  // --- Agent Readiness Endpoints ---
+  async getReadiness(): Promise<ReadinessReport> {
+    return requestJson("/readiness");
+  },
+
+  async computeReadiness(): Promise<ReadinessReport> {
+    return requestJson("/readiness/compute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+  },
+
+  // --- OpenAPI Playground Endpoints ---
+  async listOpenApiSpecs(): Promise<{ specs?: OpenApiSpec[]; items?: OpenApiSpec[] } | OpenApiSpec[]> {
+    return requestJson("/openapi/specs");
+  },
+
+  async importOpenApiSpec(payload: ImportOpenApiPayload): Promise<OpenApiSpec & { spec?: OpenApiSpec }> {
+    return requestJson("/openapi/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async generateOpenApiDocs(
+    id: string,
+    payload: GenerateOpenApiDocsPayload
+  ): Promise<{ generated?: boolean; files?: string[]; preview?: string; message?: string }> {
+    return requestJson(`/openapi/specs/${encodeURIComponent(id)}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, approval: true }),
+    });
+  },
+
+  async tryOpenApiRequest(payload: TryOpenApiPayload): Promise<TryOpenApiResponse> {
+    return requestJson("/openapi/try", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Copilot (Legacy/Fallback Helper preserved for drawer compatibility) ---
   async askCopilot(query: string, ctxInput: string | CopilotContextInput = "ollama"): Promise<CopilotMessage> {
     const ctx: CopilotContextInput =
       typeof ctxInput === "string" ? { provider: ctxInput } : ctxInput || {};
@@ -360,6 +812,8 @@ export const docgraphClient = {
         id: `a-${Date.now()}`,
         role: "assistant",
         fallbackNotice,
+        confidence: isConref ? 0.88 : 0.72,
+        content_gap: false,
         content: isConref
           ? `Grounded analysis (${snap.topics_count} topics, ${conrefEdges.length} CONREFS edges): ${activeNode?.id || "install_prerequisites"} has 2-hop CONREFS dependencies that lock auto-approval until a human reviewer verifies reused content.`
           : `Grounded graph summary for "${query}": ${snap.topics_count} topics across ${snap.maps_count} maps (${conrefEdges.length} CONREFS, 20 violet orphans). Focus node: ${activeNode?.file_path}.`,
@@ -408,7 +862,7 @@ export const docgraphClient = {
             messages: [
               {
                 role: "system",
-                content: `You are DocGraph Copilot. Active node: ${activeNode?.file_path || "none"}. Change YAML: ${ctx.changeYaml || "none"}.`,
+                content: `You are DocGraph Ask AI. Active node: ${activeNode?.file_path || "none"}. Change YAML: ${ctx.changeYaml || "none"}.`,
               },
               { role: "user", content: query },
             ],
@@ -435,28 +889,34 @@ export const docgraphClient = {
     }
 
     try {
-      const res = await requestJson<{ answer?: string; sources?: { topic_id?: string; file_path?: string; node_key?: string }[] }>("/rag/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, top_k: 4 }),
+      const res = await this.askDocs({
+        query,
+        file_path: activeNode?.file_path,
+        top_k: 4,
+        provider,
       });
       return {
         id: String(Date.now()),
         role: "assistant",
         content: res.answer || `Grounded analysis for "${query}".`,
-        citations: (res.sources || []).map((s) => ({
+        confidence: res.confidence,
+        content_gap: res.content_gap,
+        gap_reason: res.gap_reason,
+        fallbackNotice: res.offline_fallback ? "Backend offline fallback active" : undefined,
+        citations: (res.citations || res.sources || []).map((s) => ({
           topic_id: s.topic_id || "topic",
           file_path: s.file_path || "",
           node_key: s.node_key,
+          title: s.title,
         })),
         handoff: {
           type: "graph",
-          node_key: res.sources?.[0]?.node_key || activeNode?.node_key,
+          node_key: (res.citations || res.sources)?.[0]?.node_key || activeNode?.node_key,
           hops: "2-hop",
         },
       };
     } catch {
-      return buildGroundedFallback("LLM backend unreachable — using local deterministic fallback");
+      return buildGroundedFallback("Ask AI backend unreachable — using local deterministic fallback");
     }
   },
 };

@@ -114,7 +114,7 @@ export function DocGraphProvider({ children, onNavigatePage }) {
         });
       }
       setHighlightedHopDepth(hops);
-      if (onNavigatePage) onNavigatePage("GraphExplorer");
+      if (onNavigatePage) onNavigatePage("GraphPage");
     },
     [onNavigatePage]
   );
@@ -122,7 +122,7 @@ export function DocGraphProvider({ children, onNavigatePage }) {
   const stageFixInChanges = useCallback(
     (yamlText) => {
       setStagedChangeYaml(yamlText);
-      if (onNavigatePage) onNavigatePage("ChangesPage");
+      if (onNavigatePage) onNavigatePage("AutomationsPage");
     },
     [onNavigatePage]
   );

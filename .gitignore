@@ -1,6 +1,6 @@
 # Python / Node / local toolchains
 .venv/
-.venv-/docs/
+.venv-docs/
 .venv-video/
 __pycache__/
 *.pyc

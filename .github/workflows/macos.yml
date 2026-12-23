@@ -1,0 +1,25 @@
+name: DocGraph macOS Verification (Optional)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  backend-macos:
+    runs-on: macos-latest
+    env:
+      DITA_OT_MOCK: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q --junitxml=pytest.xml
+
+  rust-core-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - working-directory: ./crates/docgraph-core
+        run: cargo test --locked || cargo test

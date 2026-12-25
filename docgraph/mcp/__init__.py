@@ -1,5 +1,6 @@
 """Model Context Protocol (MCP) server and tool definitions for DocGraph."""
 
+from docgraph.mcp.installer import SUPPORTED_TARGETS, configure_mcp_clients
 from docgraph.mcp.server import DocGraphMCPServer, serve_stdio
 from docgraph.mcp.tools import (
     AUTHORING_TOOL_DEFINITIONS,
@@ -26,9 +27,11 @@ __all__ = [
     "ApprovalRequiredError",
     "DocGraphMCPServer",
     "READER_TOOL_DEFINITIONS",
+    "SUPPORTED_TARGETS",
     "TOOL_DEFINITIONS",
     "apply_change",
     "call_tool",
+    "configure_mcp_clients",
     "draft_topic",
     "find_impacted_topics",
     "find_orphans",

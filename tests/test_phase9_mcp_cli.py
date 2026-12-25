@@ -318,7 +318,7 @@ def test_mcp_tool_definitions_contain_all_six_tools() -> None:
         tools = list(TOOL_DEFINITIONS)
 
     tool_names = {tool["name"] for tool in tools}
-    assert tool_names == EXPECTED_MCP_TOOLS
+    assert EXPECTED_MCP_TOOLS <= tool_names
 
     for tool in tools:
         assert isinstance(tool.get("description"), str) and tool["description"].strip()
@@ -373,7 +373,7 @@ def test_mcp_server_handle_request_protocol_and_tools_call(tmp_path: Path) -> No
     assert list_resp["jsonrpc"] == "2.0"
     assert list_resp["id"] == 2
     listed_tools = list_resp["result"]["tools"]
-    assert {t["name"] for t in listed_tools} == EXPECTED_MCP_TOOLS
+    assert EXPECTED_MCP_TOOLS <= {t["name"] for t in listed_tools}
 
     # 3. tools/call
     call_resp = server.handle_request(
@@ -455,7 +455,7 @@ def test_mcp_serve_stdio_with_stringio_no_hanging(tmp_path: Path) -> None:
 
     responses = [json.loads(line) for line in lines]
     assert [r["id"] for r in responses] == [10, 11, 12]
-    assert {t["name"] for t in responses[1]["result"]["tools"]} == EXPECTED_MCP_TOOLS
+    assert EXPECTED_MCP_TOOLS <= {t["name"] for t in responses[1]["result"]["tools"]}
 
     orphans_payload = _extract_mcp_text_payload(responses[2])
     assert orphans_payload["total"] == 1

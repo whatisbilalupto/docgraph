@@ -8,7 +8,7 @@ from typing import Any
 
 from lxml import etree
 
-from docgraph.ditaval.parser import localname, make_secure_xml_parser
+from docgraph.parser.dita_parser import localname, make_secure_xml_parser
 
 _PRESERVE_WS_TAGS: frozenset[str] = frozenset({"codeblock", "pre", "msgblock", "lines"})
 _INLINE_OR_BLOCK_WS_TAGS: frozenset[str] = frozenset(

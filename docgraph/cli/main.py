@@ -1278,9 +1278,69 @@ def migrate(
 
 
 @app.command()
-def mcp() -> None:
+def readiness(
+    repo: Path = typer.Option(
+        Path("."),
+        "--repo",
+        "-r",
+        help="Path to the DITA repository directory.",
+    ),
+    db: Optional[Path] = typer.Option(
+        None,
+        "--db",
+        help="Optional path to the SQLite graph database.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print the readiness report as JSON to stdout.",
+    ),
+) -> None:
+    """Compute the 0-100 AI agent readiness score for a repository."""
+    if not repo.exists() or not repo.is_dir():
+        typer.echo(f"Error: Repository path does not exist or is not a directory: '{repo}'")
+        raise typer.Exit(code=1)
+
+    db_path = _resolve_db_path(repo, db)
+    from docgraph.ai_access.readiness import compute_agent_readiness
+
+    report = compute_agent_readiness(repo_path=repo, db_path=db_path, persist=db_path.parent.exists())
+    if json_output:
+        typer.echo(json.dumps(report, indent=2))
+        return
+
+    bd = report.get("breakdown", {})
+    typer.echo(
+        f"Agent Readiness: {report['overall_score']}/100 "
+        f"(topics={report['topics_total']}, in_llms={report['topics_in_llms']}, "
+        f"broken_links={report['broken_links']}, stale={report['stale_topics']})"
+    )
+    typer.echo(
+        f"  retrievability={bd.get('retrievability_score', 0)} "
+        f"structure={bd.get('structure_score', 0)} "
+        f"llms_coverage={bd.get('llms_coverage_score', 0)} "
+        f"link_health={bd.get('link_health_score', 0)} "
+        f"freshness={bd.get('freshness_score', 0)}"
+    )
+    for issue in report.get("issues", [])[:15]:
+        loc = f" ({issue['file_path']})" if issue.get("file_path") else ""
+        typer.echo(f"  - [{issue.get('severity', 'info').upper()}] {issue.get('category', '')}{loc}: {issue.get('message', '')}")
+
+
+@app.command()
+def mcp(
+    mode: str = typer.Option(
+        "reader",
+        "--mode",
+        help="MCP server mode: 'reader' (read-only tools) or 'authoring' (includes approval-gated writes).",
+    ),
+) -> None:
     """Start the DocGraph MCP JSON-RPC 2.0 stdio server."""
-    serve_stdio()
+    norm_mode = mode.strip().lower()
+    if norm_mode not in {"reader", "authoring"}:
+        typer.echo(f"Error: Invalid --mode '{mode}'. Expected 'reader' or 'authoring'.")
+        raise typer.Exit(code=1)
+    serve_stdio(mode=norm_mode)
 
 
 if __name__ == "__main__":

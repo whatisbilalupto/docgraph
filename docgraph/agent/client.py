@@ -84,7 +84,7 @@ class LLMClient:
                 response = client.post(url, headers=headers, json=payload)
                 response.raise_for_status()
                 data = response.json()
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError, OSError) as exc:
+        except (httpx.HTTPError, ValueError, OSError) as exc:
             raise LLMUnreachableError(self._unreachable_message(str(exc))) from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code >= 500:
@@ -160,7 +160,7 @@ def test_llm_connection(config: LLMConfig) -> dict[str, Any]:
                 "base_url": config.base_url,
                 "message": f"HTTP {resp.status_code} from {probe_url}",
             }
-    except (httpx.ConnectError, httpx.TimeoutException, httpx.NetworkError, OSError) as exc:
+    except (httpx.HTTPError, ValueError, OSError) as exc:
         if config.is_local:
             msg = (
                 f"Local LLM not reachable at {config.base_url} - "

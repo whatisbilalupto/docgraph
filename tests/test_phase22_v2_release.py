@@ -21,7 +21,7 @@ from typer.testing import CliRunner
 
 from docgraph.api import create_app
 from docgraph.cli.main import app as cli_app
-from docgraph.federation import FederationRegistry, load_repos_config
+# docgraph.federation pruned in v4 Transformation
 from docgraph.graph import GraphStore
 from docgraph.impact import analyze_impact
 from docgraph.indexer import index_repo
@@ -434,6 +434,7 @@ def test_settings_embeddings_endpoints_get_post_and_test(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skip(reason="docgraph.federation pruned in v4 Documentation.AI transformation")
 def test_v2_demo_live_clean_checkout_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

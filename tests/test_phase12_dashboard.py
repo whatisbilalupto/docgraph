@@ -24,11 +24,12 @@ CHANGE_YAML_PATH = DEMO_DIR / "change-deprecate-v2.yaml"
 NEW_TOPIC_PATH = REPO_ROOT / "examples" / "new-topic-install-k8s.dita"
 
 EXPECTED_PAGES = [
-    "GraphExplorer",
-    "ChangesPage",
-    "PlacementPage",
-    "HealthPage",
-    "ActivityLogPage",
+    "WorkbenchPage",
+    "GraphPage",
+    "AutomationsPage",
+    "PlaygroundPage",
+    "InsightsPage",
+    "GuardrailsPage",
     "SettingsPage",
 ]
 

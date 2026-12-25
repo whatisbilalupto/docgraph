@@ -1,12 +1,43 @@
 name: DocGraph Full Tests
 on: [push, pull_request]
 jobs:
+  policy-and-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Enforce AGENTS.md .jsx-only pages rule
+        shell: bash
+        run: |
+          if find dashboard/src/pages -type f \( -name "*.ts" -o -name "*.tsx" \) | grep -q .; then
+            echo "ERROR: dashboard/src/pages/ must contain .jsx files only"
+            find dashboard/src/pages -type f \( -name "*.ts" -o -name "*.tsx" \)
+            exit 1
+          fi
+          echo "OK: dashboard/src/pages/ is .jsx-only"
+      - name: Python bytecode syntax check
+        run: python -m compileall -q docgraph
+
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test Rust core crate
+        working-directory: ./crates/docgraph-core
+        run: cargo test --locked || cargo test
+
   backend:
+    needs: [policy-and-checks]
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
+    env:
+      DITA_OT_MOCK: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -14,44 +45,91 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
       - run: pytest -q --junitxml=pytest.xml
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: pytest-results-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: pytest.xml
+          if-no-files-found: ignore
+
   frontend-unit:
+    needs: [policy-and-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with:
+          node-version: 20
       - run: npm ci
         working-directory: ./dashboard
+      - name: Run TypeScript check if compiler is installed
+        working-directory: ./dashboard
+        shell: bash
+        run: |
+          if [ -x ./node_modules/.bin/tsc ]; then
+            ./node_modules/.bin/tsc --noEmit
+          else
+            echo "NOTE: typescript devDependency not installed; skipping tsc --noEmit"
+          fi
       - run: npm run test -- --coverage
         working-directory: ./dashboard
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: frontend-coverage
+          path: dashboard/coverage/
+          if-no-files-found: ignore
+
   e2e:
-    runs-on: ubuntu-latest
     needs: [backend, frontend-unit]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     env:
       NODE_OPTIONS: --max-old-space-size=4096
       PLAYWRIGHT_WORKERS: 1
+      PYTHONUTF8: "1"
       DOCGRAPH_REPO: examples/nimbusx-demo
       DOCGRAPH_REPOS_CONFIG: examples/federation-demo/repos.yaml
       DITA_OT_MOCK: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with:
+          node-version: 20
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
       - run: pip install -r requirements.txt
-      - uses: actions/cache@v4
+      - name: Cache Playwright browsers (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
+      - name: Cache Playwright browsers (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
+      - name: Cache Playwright browsers (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
       - run: npm ci
         working-directory: ./dashboard
       - run: npx playwright install chromium
         working-directory: ./dashboard
-      - name: Start API server and run Playwright E2E
+      - name: Start API server and run Playwright E2E (Linux & macOS)
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
           python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
-          python -m uvicorn docgraph.api.main:app --port 8000 >/tmp/uvicorn.log 2>&1 &
+          python -m uvicorn docgraph.api.main:app --port 8000 >"${RUNNER_TEMP}/uvicorn.log" 2>&1 &
           API_PID=$!
           trap "kill $API_PID 2>/dev/null || true" EXIT
           for i in $(seq 1 30); do
@@ -63,14 +141,47 @@ jobs:
           done
           if ! curl -sf http://localhost:8000/api/health >/dev/null; then
             echo "API failed health check"
-            cat /tmp/uvicorn.log || true
+            cat "${RUNNER_TEMP}/uvicorn.log" || true
             exit 1
           fi
           cd dashboard
           npx playwright test --workers=1 --reporter=line
+      - name: Start API server and run Playwright E2E (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmpDir = Join-Path $env:RUNNER_TEMP "docgraph-e2e"
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
+          $logOut = Join-Path $tmpDir "uvicorn.out.log"
+          $logErr = Join-Path $tmpDir "uvicorn.err.log"
+          $proc = Start-Process -FilePath "python" -ArgumentList "-m","uvicorn","docgraph.api.main:app","--port","8000" -RedirectStandardOutput $logOut -RedirectStandardError $logErr -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/health" -UseBasicParsing -TimeoutSec 2
+                if ($resp.StatusCode -eq 200) { $ready = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) {
+              Get-Content $logErr -ErrorAction SilentlyContinue
+              throw "API failed health check"
+            }
+            Push-Location dashboard
+            npx playwright test --workers=1 --reporter=line
+            $code = $LASTEXITCODE
+            Pop-Location
+            if ($code -ne 0) { exit $code }
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playwright-report
-          path: dashboard/playwright-report/
+          name: playwright-report-${{ matrix.os }}
+          path: |
+            dashboard/playwright-report/
+            dashboard/test-results/
           if-no-files-found: ignore

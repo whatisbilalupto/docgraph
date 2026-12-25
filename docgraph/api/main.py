@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 import httpx
 from lxml import etree
@@ -31,6 +31,21 @@ from docgraph.agent import (
     save_llm_config,
     test_llm_connection,
 )
+from docgraph.agent.editor_ai import run_editor_ai
+from docgraph.ai_access import (
+    SSRFBlockedError,
+    compute_agent_readiness,
+    execute_playground_request,
+    generate_docs_from_openapi,
+    generate_llms_full_txt,
+    generate_llms_txt,
+    get_latest_readiness,
+    get_openapi_spec,
+    list_openapi_specs,
+    parse_openapi_spec,
+    save_openapi_spec,
+)
+from docgraph.ai_access.openapi_importer import record_openapi_generated_files
 from docgraph.auth import (
     WorkflowStatus,
     create_or_update_workflow,
@@ -46,52 +61,22 @@ from docgraph.autofix import (
     list_autofix_history,
     normalize_whitespace,
 )
+from docgraph.automations import (
+    ApprovalRequiredError as AutomationApprovalRequiredError,
+    AutomationStore,
+    approve_automation_run,
+    execute_automation,
+    reject_automation_run,
+)
 from docgraph.bot import create_bot_router, load_bot_config
-from docgraph.collab import (
-    acquire_lock,
-    add_comment,
-    get_presence,
-    is_locked,
-    list_comments,
-    release_lock,
-    resolve_comment,
-    set_presence,
-)
-from docgraph.diff import (
-    RendererNotAvailable,
-    approve_diff,
-    compare_images,
-    format_viewport,
-    get_baseline,
-    list_baselines,
-    list_diff_results,
-    record_diff_result,
-    render_html_to_png,
-    save_baseline,
-)
-from docgraph.ditaval import (
-    DitavalParseError,
-    DitavalStore,
-    evaluate_health_for_profile,
-    filter_impact,
-    parse_ditaval,
-    validate_taxonomy,
-)
 from docgraph.editor import apply_change
-from docgraph.federation import (
-    FederationRegistry,
-    MultiRepoPRPlan,
-    execute_multi_repo_pr_step,
-    load_repos_config,
-    plan_multi_repo_pr,
-)
 from docgraph.graph.store import GraphStore
-from docgraph.i18n import (
-    export_xliff_list,
-    get_translation_impact,
-    get_translation_status,
-    record_translation_impact,
-    sync_xliff_translations,
+from docgraph.guardrails import (
+    extract_rules_from_styleguide_text,
+    load_guardrail_audit,
+    load_guardrail_rules,
+    save_guardrail_rules,
+    scan_repo_guardrails,
 )
 from docgraph.indexer.indexer import RepoIndexer, index_repo
 from docgraph.impact import analyze_impact
@@ -108,7 +93,9 @@ from docgraph.publish import (
     run_dita_ot_build,
 )
 from docgraph.rag import answer as rag_answer
+from docgraph.rag import ask_with_logging as rag_ask_with_logging
 from docgraph.rag import build_index as build_rag_index
+from docgraph.rag import list_ask_gaps as rag_list_ask_gaps
 from docgraph.rag import retrieve as rag_retrieve
 from docgraph.refactor import (
     InvalidSplitPlanError,
@@ -122,6 +109,7 @@ from docgraph.review import (
     find_stale_topics,
     suggest_fixes,
 )
+from docgraph.review.duplicates import iter_length_bucketed_candidates
 from docgraph.semantic import (
     EmbeddingsConfig,
     find_semantic_duplicates,
@@ -129,7 +117,6 @@ from docgraph.semantic import (
     reindex_embeddings,
     suggest_placement_semantic,
 )
-from docgraph.txn import atomic_ingest, create_snapshot, restore_snapshot
 from docgraph.validator import IssueCode, validate_repo
 
 _BROKEN_LINK_CODES = {
@@ -323,125 +310,9 @@ def create_app(
     )
 
     impact_cache: dict[str, dict[str, Any]] = {}
-    federation_plans: dict[str, MultiRepoPRPlan] = {}
-    app.state.federation_config_path = federation_config_path
-    app.state.federation_registry = None
-    app.state.federation_executor = None
-
-    def _resolve_federation_config_path() -> Path | None:
-        injected = getattr(app.state, "federation_config_path", None)
-        if injected is not None and str(injected).strip():
-            return Path(str(injected))
-        env_cfg = os.environ.get("DOCGRAPH_REPOS_CONFIG", "").strip()
-        if env_cfg:
-            return Path(env_cfg)
-        for candidate in (
-            resolved_repo / "config" / "repos.yaml",
-            resolved_repo / "repos.yaml",
-            Path("config") / "repos.yaml",
-            Path("examples") / "federation-demo" / "repos.yaml",
-        ):
-            if candidate.exists() and candidate.is_file():
-                return candidate
-        return None
-
-    def _get_federation_registry() -> FederationRegistry:
-        injected_reg = getattr(app.state, "federation_registry", None)
-        if isinstance(injected_reg, FederationRegistry):
-            return injected_reg
-        cfg_path = _resolve_federation_config_path()
-        if cfg_path is not None:
-            repos = load_repos_config(cfg_path, repo_root=resolved_repo)
-            # If default config/repos.yaml points to non-existent sibling dirs and no explicit
-            # override was set, fall back to examples/federation-demo/repos.yaml if available.
-            if (
-                getattr(app.state, "federation_config_path", None) is None
-                and not os.environ.get("DOCGRAPH_REPOS_CONFIG", "").strip()
-                and repos
-                and not any(r.resolved_path().exists() for r in repos)
-            ):
-                demo_cfg = Path("examples") / "federation-demo" / "repos.yaml"
-                if demo_cfg.exists() and demo_cfg.is_file():
-                    cfg_path = demo_cfg
-                    repos = load_repos_config(cfg_path, repo_root=resolved_repo)
-            return FederationRegistry(repos, config_path=cfg_path, repo_root=resolved_repo)
-        return FederationRegistry([], repo_root=resolved_repo)
 
     def _get_store() -> GraphStore:
         return GraphStore(resolved_db)
-
-    def _has_translation_tracking() -> bool:
-        if (resolved_repo / "translations").is_dir():
-            return True
-        if not resolved_db.exists():
-            return False
-        conn = sqlite3.connect(str(resolved_db))
-        try:
-            row = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='translation_status'"
-            ).fetchone()
-            if not row:
-                return False
-            cnt = conn.execute("SELECT COUNT(*) FROM translation_status").fetchone()
-            return bool(cnt and cnt[0] > 0)
-        except Exception:
-            return False
-        finally:
-            conn.close()
-
-    def _snapshot_translation_files(extra_paths: list[str] | None = None) -> dict[str, bytes]:
-        if not _has_translation_tracking():
-            return {}
-        status_data = get_translation_status(resolved_repo, resolved_db, sync=True)
-        tracked_paths = {
-            str(u.get("file_path") or "").strip().replace("\\", "/").lstrip("./")
-            for u in status_data.get("units", [])
-            if u.get("file_path")
-        }
-        for ep in extra_paths or []:
-            norm = str(ep or "").strip().replace("\\", "/").lstrip("./")
-            if norm:
-                tracked_paths.add(norm)
-        snapshots: dict[str, bytes] = {}
-        for rel in tracked_paths:
-            full = resolved_repo / rel
-            if full.is_file():
-                try:
-                    snapshots[rel] = full.read_bytes()
-                except OSError:
-                    pass
-        return snapshots
-
-    def _run_translation_impact_hook(
-        change_id: str,
-        before_snapshots: dict[str, bytes],
-        modified_files: list[str] | None = None,
-        deleted_files: list[str] | None = None,
-    ) -> dict[str, Any] | None:
-        if not before_snapshots and not _has_translation_tracking():
-            return None
-        candidate_paths = set(before_snapshots.keys())
-        for p in (modified_files or []) + (deleted_files or []):
-            norm = str(p or "").strip().replace("\\", "/").lstrip("./")
-            if norm:
-                candidate_paths.add(norm)
-        pairs: list[tuple[str, bytes, bytes]] = []
-        for rel in sorted(candidate_paths):
-            full = resolved_repo / rel
-            after_bytes = full.read_bytes() if full.is_file() else b""
-            before_bytes = before_snapshots.get(rel, b"")
-            if before_bytes != after_bytes and (before_bytes or after_bytes):
-                pairs.append((rel, before_bytes, after_bytes))
-        if not pairs:
-            return None
-        imp_report = record_translation_impact(
-            change_id=change_id,
-            repo_path=resolved_repo,
-            db_path=resolved_db,
-            before_after_files=pairs,
-            write_report=True,
-        )
-        return imp_report.to_dict()
 
     @app.get("/api/topics")
     def list_topics(
@@ -546,10 +417,7 @@ def create_app(
             store.close()
 
     @app.post("/api/impact")
-    async def post_impact(
-        request: Request,
-        ditaval_profile_id: int | None = Query(default=None),
-    ) -> JSONResponse:
+    async def post_impact(request: Request) -> JSONResponse:
         try:
             intent = await _extract_intent_from_request(request)
         except IntentValidationError as exc:
@@ -564,23 +432,6 @@ def create_app(
         store = _get_store()
         try:
             report = analyze_impact(store, intent, repo_path=resolved_repo)
-            if ditaval_profile_id is not None:
-                profile = DitavalStore(resolved_db).get_profile(ditaval_profile_id)
-                if profile is None:
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"DITAVAL profile {ditaval_profile_id} not found.",
-                    )
-                filtered = filter_impact(report, profile, repo_path=resolved_repo)
-                payload = {
-                    **filtered.to_dict(),
-                    "change_id": report.change_id,
-                    "change_type": report.change_type,
-                    "product": report.product,
-                    "version": report.version,
-                }
-                return JSONResponse(status_code=200, content=payload)
-
             data = report.to_dict()
             impact_cache[intent.change_id] = data
             return JSONResponse(status_code=200, content=data)
@@ -659,14 +510,6 @@ def create_app(
         finally:
             store.close()
 
-        before_snapshots = (
-            _snapshot_translation_files(
-                [str(t.file_path) for t in getattr(report, "impacted_topics", []) if getattr(t, "file_path", "")]
-            )
-            if not dry_run
-            else {}
-        )
-
         result = apply_change(
             resolved_repo,
             intent,
@@ -679,13 +522,6 @@ def create_app(
         )
         result_dict = result.to_dict()
         if not dry_run:
-            trans_impact = _run_translation_impact_hook(
-                intent.change_id,
-                before_snapshots,
-                modified_files=result_dict.get("modified_files", []),
-            )
-            if trans_impact is not None:
-                result_dict["translation_impact"] = trans_impact
             try:
                 chain_info = get_approval_chain(resolved_db, change_id=intent.change_id, repo_path=resolved_repo)
                 if chain_info.get("workflow") is not None:
@@ -741,22 +577,20 @@ def create_app(
                     )
                     for t in topics
                 ]
-                prep = [(k, txt, set(txt.split()), len(txt)) for k, txt in prep if txt]
-                for i in range(len(prep)):
-                    k1, text1, w1, l1 = prep[i]
-                    for j in range(i + 1, len(prep)):
-                        k2, text2, w2, l2 = prep[j]
-                        if not (w1 & w2) or (2.0 * min(l1, l2) / (l1 + l2)) < 0.5:
-                            continue
-                        sim = compute_text_similarity(text1, text2)
-                        if sim > 0.85:
-                            duplicates.append(
-                                {
-                                    "topic_a": k1,
-                                    "topic_b": k2,
-                                    "similarity": round(sim, 4),
-                                }
-                            )
+                prep = [(k, txt) for k, txt in prep if txt]
+                prep_texts = [txt for _, txt in prep]
+                for i, j in iter_length_bucketed_candidates(prep_texts, min_len_ratio=0.5):
+                    k1, text1 = prep[i]
+                    k2, text2 = prep[j]
+                    sim = compute_text_similarity(text1, text2)
+                    if sim > 0.85:
+                        duplicates.append(
+                            {
+                                "topic_a": k1,
+                                "topic_b": k2,
+                                "similarity": round(sim, 4),
+                            }
+                        )
 
             all_keys = store.get_keys()
             keyref_edges = store.get_edges(edge_type="KEYREFS")
@@ -790,35 +624,6 @@ def create_app(
                     "unused_keys": len(unused_keys),
                 },
             }
-        finally:
-            store.close()
-
-    @app.post("/api/health")
-    async def post_health(
-        request: Request,
-        ditaval_profile_id: int | None = Query(default=None),
-    ) -> dict[str, Any]:
-        eff_profile_id = ditaval_profile_id
-        if eff_profile_id is None:
-            try:
-                body = await request.json()
-                if isinstance(body, dict) and body.get("ditaval_profile_id") is not None:
-                    eff_profile_id = int(body["ditaval_profile_id"])
-            except Exception:
-                pass
-
-        profile = None
-        if eff_profile_id is not None:
-            profile = DitavalStore(resolved_db).get_profile(eff_profile_id)
-            if profile is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"DITAVAL profile {eff_profile_id} not found.",
-                )
-
-        store = _get_store()
-        try:
-            return evaluate_health_for_profile(resolved_repo, store, profile)
         finally:
             store.close()
 
@@ -1401,12 +1206,6 @@ def create_app(
         source_topic = payload.get("source_topic")
         source_override = str(source_topic).strip() if isinstance(source_topic, str) and source_topic.strip() else None
 
-        before_snapshots = (
-            _snapshot_translation_files([source_override] if source_override else [])
-            if not dry_run
-            else {}
-        )
-
         try:
             result = split_topic(
                 resolved_repo,
@@ -1425,15 +1224,6 @@ def create_app(
 
         result_dict = result.to_dict()
         if not dry_run:
-            split_cid = f"split-{Path(result.source_topic).stem}"
-            trans_impact = _run_translation_impact_hook(
-                split_cid,
-                before_snapshots,
-                modified_files=result_dict.get("modified_files", []),
-                deleted_files=result_dict.get("deleted_files", []),
-            )
-            if trans_impact is not None:
-                result_dict["translation_impact"] = trans_impact
             _record_activity(
                 resolved_db,
                 action="split_topic",
@@ -1480,8 +1270,6 @@ def create_app(
         dry_run = bool(payload.get("dry_run", False))
         create_pr = bool(payload.get("create_pr", True))
 
-        before_snapshots = _snapshot_translation_files() if not dry_run else {}
-
         try:
             result = merge_topics(
                 resolved_repo,
@@ -1508,14 +1296,6 @@ def create_app(
 
         result_dict = result.to_dict()
         if not dry_run:
-            merge_cid = f"merge-{Path(result.canonical_topic).stem}"
-            trans_impact = _run_translation_impact_hook(
-                merge_cid,
-                before_snapshots,
-                modified_files=result_dict.get("modified_files", []),
-            )
-            if trans_impact is not None:
-                result_dict["translation_impact"] = trans_impact
             _record_activity(
                 resolved_db,
                 action="merge_topics",
@@ -1535,10 +1315,7 @@ def create_app(
         return JSONResponse(status_code=200, content=result_dict)
 
     @app.post("/api/build")
-    async def post_build(
-        request: Request,
-        ditaval_profile_id: int | None = Query(default=None),
-    ) -> JSONResponse:
+    async def post_build(request: Request) -> JSONResponse:
         try:
             payload = await request.json()
         except Exception as exc:
@@ -1546,23 +1323,6 @@ def create_app(
 
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="JSON body must be an object.")
-
-        eff_profile_id = ditaval_profile_id
-        if eff_profile_id is None and payload.get("ditaval_profile_id") is not None:
-            try:
-                eff_profile_id = int(payload["ditaval_profile_id"])
-            except (TypeError, ValueError) as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid ditaval_profile_id: {exc}") from exc
-
-        ditaval_file_path: str | None = None
-        if eff_profile_id is not None:
-            profile = DitavalStore(resolved_db).get_profile(eff_profile_id)
-            if profile is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"DITAVAL profile {eff_profile_id} not found.",
-                )
-            ditaval_file_path = profile.file_path
 
         cfg = load_dita_ot_config(repo_path=resolved_repo)
         raw_fmt = payload.get("format") or cfg.default_format or "html5"
@@ -1604,7 +1364,6 @@ def create_app(
                 mock=mock_flag,
                 db_path=resolved_db,
                 persist=True,
-                ditaval_file=ditaval_file_path,
             )
             data = report.to_dict()
             data["builds"] = [report.to_dict()]
@@ -1630,7 +1389,6 @@ def create_app(
                 config=cfg,
                 mock=mock_flag,
                 persist=True,
-                ditaval_file=ditaval_file_path,
             )
         elif rebuild_impacted:
             from docgraph.bot.webhook import BotRunStore
@@ -1680,7 +1438,6 @@ def create_app(
                 config=cfg,
                 mock=mock_flag,
                 persist=True,
-                ditaval_file=ditaval_file_path,
             )
         else:
             raise HTTPException(
@@ -1714,7 +1471,7 @@ def create_app(
                     else batch.summary
                 ),
                 "output_dir": primary.output_dir if primary else "",
-                "ditaval_file": primary.ditaval_file if primary else (ditaval_file_path or ""),
+                "ditaval_file": primary.ditaval_file if primary else "",
                 "command": primary.command if primary else [],
                 "created_at": primary.created_at if primary else "",
                 "builds": builds_dicts,
@@ -1745,71 +1502,6 @@ def create_app(
             "builds": [r.to_dict() for r in reports],
             "total": len(reports),
         }
-
-    @app.get("/api/translation-impact")
-    def api_get_translation_impact(change_id: str | None = Query(default=None)) -> dict[str, Any]:
-        return get_translation_impact(
-            resolved_repo,
-            resolved_db,
-            change_id=change_id.strip() if change_id and change_id.strip() else None,
-        )
-
-    @app.get("/api/translation-status")
-    def api_get_translation_status(topic_id: str | None = Query(default=None)) -> dict[str, Any]:
-        return get_translation_status(
-            resolved_repo,
-            resolved_db,
-            topic_id=topic_id.strip() if topic_id and topic_id.strip() else None,
-            sync=True,
-        )
-
-    @app.post("/api/translation-impact/record")
-    async def api_post_translation_impact_record(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-
-        cid = str(payload.get("change_id") or "").strip()
-        if not cid:
-            raise HTTPException(status_code=400, detail="'change_id' is required.")
-
-        changed_elements = payload.get("changed_elements")
-        if changed_elements is not None and not isinstance(changed_elements, list):
-            raise HTTPException(status_code=400, detail="'changed_elements' must be a list of element IDs.")
-
-        report = record_translation_impact(
-            change_id=cid,
-            repo_path=resolved_repo,
-            db_path=resolved_db,
-            changed_elements=[str(e) for e in changed_elements] if changed_elements else None,
-            before_xml=payload.get("before_xml"),
-            after_xml=payload.get("after_xml"),
-            before_after_files=payload.get("before_after_files"),
-            file_path=str(payload.get("file_path") or ""),
-            topic_id=str(payload.get("topic_id") or ""),
-            languages=payload.get("languages"),
-            write_report=bool(payload.get("write_report", True)),
-        )
-        return JSONResponse(status_code=200, content=report.to_dict())
-
-    @app.get("/api/translation-export")
-    def api_get_translation_export(
-        status: str | None = Query(default=None),
-        language: str | None = Query(default=None),
-        change_id: str | None = Query(default=None),
-        format: str = Query(default="json"),
-    ) -> Any:
-        sync_xliff_translations(resolved_repo, resolved_db)
-        return export_xliff_list(
-            resolved_db,
-            status=status,
-            language=language,
-            change_id=change_id,
-            fmt=format,
-        )
 
     @app.post("/api/approve")
     async def post_approve(request: Request) -> JSONResponse:
@@ -1944,133 +1636,6 @@ def create_app(
             repo_path=resolved_repo,
         )
 
-    @app.get("/api/federation/repos")
-    def api_federation_repos() -> dict[str, Any]:
-        injected_reg = getattr(app.state, "federation_registry", None)
-        if isinstance(injected_reg, FederationRegistry) and injected_reg.repos:
-            return {"repos": [r.to_dict() for r in injected_reg.repos]}
-
-        cfg_path = _resolve_federation_config_path()
-        if cfg_path is None:
-            return {"repos": []}
-        try:
-            repos = load_repos_config(cfg_path, repo_root=resolved_repo)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"repos": [r.to_dict() for r in repos]}
-
-    @app.get("/api/federation/graph")
-    def api_federation_graph(
-        topic_id: str | None = Query(default=None),
-        repo: str | None = Query(default=None),
-        depth: int = Query(default=2, ge=0, le=10),
-    ) -> dict[str, Any]:
-        try:
-            registry = _get_federation_registry()
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return registry.get_graph(
-            topic_id=topic_id.strip() if topic_id and topic_id.strip() else None,
-            repo=repo.strip() if repo and repo.strip() else None,
-            depth=depth,
-        )
-
-    @app.post("/api/federation/plan")
-    async def api_federation_plan(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-
-        spec: Any = payload
-        if "change_yaml" in payload and payload["change_yaml"] is not None:
-            spec = str(payload["change_yaml"])
-        elif "change" in payload and isinstance(payload["change"], dict):
-            spec = payload["change"]
-
-        try:
-            registry = _get_federation_registry()
-            plan = plan_multi_repo_pr(spec, registry=registry)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (ValueError, TypeError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        federation_plans[plan.plan_id] = plan
-        return JSONResponse(status_code=200, content=plan.to_dict())
-
-    @app.post("/api/federation/execute")
-    async def api_federation_execute(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-
-        if payload.get("approval") is not True:
-            return JSONResponse(
-                status_code=403,
-                content={"detail": "Human approval required (approval=true)"},
-            )
-
-        repo_name = str(payload.get("repo_name") or payload.get("repo") or "").strip()
-        if not repo_name:
-            raise HTTPException(status_code=400, detail="'repo_name' is required.")
-
-        plan_id = str(payload.get("plan_id") or "").strip()
-        plan: MultiRepoPRPlan | None = federation_plans.get(plan_id) if plan_id else None
-        if plan is None and isinstance(payload.get("plan"), dict):
-            try:
-                plan = MultiRepoPRPlan.model_validate(payload["plan"])
-                federation_plans[plan.plan_id] = plan
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid 'plan' object: {exc}") from exc
-        if plan is None:
-            raise HTTPException(status_code=404, detail=f"Federation plan '{plan_id}' not found.")
-
-        dry_run = bool(payload.get("dry_run", False))
-        mark_merged = bool(payload.get("mark_merged", False))
-        simulate_failure = bool(payload.get("simulate_failure", False))
-
-        executor = getattr(app.state, "federation_executor", None)
-        if simulate_failure and executor is None:
-            def _failing_executor(*_args: Any, **_kwargs: Any) -> None:
-                raise RuntimeError(f"Simulated PR failure for repository '{repo_name}'")
-            executor = _failing_executor
-
-        try:
-            registry = _get_federation_registry()
-            result = execute_multi_repo_pr_step(
-                plan,
-                repo_name=repo_name,
-                approval=True,
-                executor=executor,
-                dry_run=dry_run,
-                registry=registry,
-                mark_merged=mark_merged,
-            )
-        except ApprovalRequiredError as exc:
-            return JSONResponse(status_code=403, content={"detail": str(exc)})
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        result_dict = result.to_dict()
-        if not dry_run:
-            _record_activity(
-                resolved_db,
-                action="federation_pr_step",
-                change_id=plan.change_id or plan.plan_id,
-                actor=str(payload.get("actor") or "human"),
-                approved=True,
-                ai_suggestion=f"PR step {result.step_number} for {repo_name} ({result.file_count} files)",
-                human_override=result.warning or result.error or "",
-                details=result_dict,
-            )
-        return JSONResponse(status_code=200, content=result_dict)
-
     def _resolve_safe_repo_file(file_path: str) -> Path:
         raw = str(file_path or "").strip()
         if not raw:
@@ -2121,7 +1686,6 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"Invalid DITA XML: {exc}") from exc
 
         rel = target.relative_to(resolved_repo.resolve()).as_posix()
-        before_xml = target.read_text(encoding="utf-8", errors="replace")
         target.write_text(content, encoding="utf-8")
 
         indexer = RepoIndexer(resolved_repo, resolved_db)
@@ -2129,7 +1693,6 @@ def create_app(
 
         actor = str(payload.get("actor") or "human")
         change_id = str(payload.get("change_id") or f"EDIT-{rel}")
-        _run_translation_impact_hook(change_id=change_id, modified_files=[rel], before_snapshots={rel: before_xml})
         _record_activity(
             resolved_db,
             action="edit_topic",
@@ -2166,7 +1729,6 @@ def create_app(
             "features": {
                 "pr_bot": (resolved_repo / "config" / "bot.yaml").is_file() or (_pkg_root / "config" / "bot.yaml.example").is_file(),
                 "dita_ot": (resolved_repo / "config" / "dita_ot.yaml").is_file() or (_pkg_root / "config" / "dita_ot.yaml").is_file(),
-                "federation": (resolved_repo / "config" / "repos.yaml").is_file() or (_pkg_root / "config" / "repos.yaml").is_file(),
                 "embeddings": (resolved_repo / "config" / "embeddings.yaml").is_file() or (_pkg_root / "config" / "embeddings.yaml").is_file(),
             },
         }
@@ -2259,35 +1821,27 @@ def create_app(
             detail="Only https://github.com, https://gitlab.com, git@github.com:, and git@gitlab.com: URLs (or owner/repo) are allowed.",
         )
 
-    @app.get("/api/onboarding/browse")
-    def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
-        raw = str(path or "").strip()
-        if raw:
-            if ".." in Path(raw).parts:
-                raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
-            p = Path(raw).expanduser()
-            target = p.resolve() if p.is_absolute() else (_pkg_root / p).resolve()
-            if not target.exists() or not target.is_dir():
-                target = resolved_repo if resolved_repo.is_dir() else _pkg_root
-        else:
-            target = resolved_repo if resolved_repo.is_dir() else _pkg_root
-
+    def _browse_directory(target: Path) -> dict[str, Any]:
         entries: list[dict[str, Any]] = []
+        raw_children: list[Path] = []
         try:
-            children = sorted(
-                (
-                    c
-                    for c in target.iterdir()
-                    if c.is_dir()
-                    and not c.name.startswith(".")
-                    and c.name not in {"node_modules", "$RECYCLE.BIN", "System Volume Information"}
-                ),
-                key=lambda c: c.name.lower(),
-            )
-        except OSError as exc:
+            for c in target.iterdir():
+                try:
+                    if (
+                        c.is_dir()
+                        and not c.name.startswith(".")
+                        and c.name not in {"node_modules", "$RECYCLE.BIN", "System Volume Information"}
+                    ):
+                        raw_children.append(c)
+                        if len(raw_children) >= 500:
+                            break
+                except (PermissionError, OSError):
+                    continue
+        except (PermissionError, OSError) as exc:
             raise HTTPException(status_code=400, detail=f"Cannot read directory {target}: {exc}") from exc
 
-        for child in children[:120]:
+        children = sorted(raw_children, key=lambda c: c.name.lower())[:500]
+        for child in children:
             try:
                 dita_count = sum(
                     1
@@ -2295,7 +1849,7 @@ def create_app(
                     if f.is_file() and f.suffix.lower() in {".dita", ".ditamap", ".bookmap"}
                 )
                 has_git = (child / ".git").exists()
-            except OSError:
+            except (PermissionError, OSError):
                 dita_count = 0
                 has_git = False
             entries.append(
@@ -2320,6 +1874,20 @@ def create_app(
             "drives": drives,
             "entries": entries,
         }
+
+    @app.get("/api/onboarding/browse")
+    async def get_onboarding_browse(path: str = Query(default="")) -> dict[str, Any]:
+        raw = str(path or "").strip()
+        if raw:
+            if ".." in Path(raw).parts:
+                raise HTTPException(status_code=400, detail="Invalid path: traversal '..' is not allowed.")
+            p = Path(raw).expanduser()
+            target = p.resolve() if p.is_absolute() else (_pkg_root / p).resolve()
+            if not target.exists() or not target.is_dir():
+                target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+        else:
+            target = resolved_repo if resolved_repo.is_dir() else _pkg_root
+        return await run_in_threadpool(_browse_directory, target)
 
     async def _connect_with_payload(payload: Any) -> dict[str, Any]:
         nonlocal resolved_repo, resolved_db
@@ -2449,25 +2017,31 @@ def create_app(
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
-        target_dir = resolved_repo
+        next_repo = resolved_repo
+        next_db = resolved_db
         local_override = str(payload.get("local_path") or "").strip()
         repo_sel = str(payload.get("repo") or "").strip()
         if local_override:
-            target_dir = _resolve_local_dir(local_override)
-            resolved_repo = target_dir
-            resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+            next_repo = _resolve_local_dir(local_override)
+            next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
         elif repo_sel and repo_sel not in {"active-workspace"}:
             candidate_repo = (_pkg_root / repo_sel).resolve() if not Path(repo_sel).is_absolute() else Path(repo_sel).resolve()
             if candidate_repo.is_dir():
-                target_dir = candidate_repo
-                resolved_repo = target_dir
-                resolved_db = (target_dir / ".docgraph" / "docgraph.db").resolve()
+                next_repo = candidate_repo
+                next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
         docs_sub = str(payload.get("docs_folder") or "").strip().strip("/\\")
         if docs_sub and docs_sub not in {".", "docs"}:
-            candidate = (target_dir / docs_sub).resolve()
-            if candidate.is_relative_to(target_dir.resolve()) and candidate.is_dir():
-                target_dir = candidate
-        summary = await run_in_threadpool(index_repo, target_dir, db_path=resolved_db)
+            candidate = (next_repo / docs_sub).resolve()
+            if candidate.is_relative_to(next_repo.resolve()) and candidate.is_dir():
+                next_repo = candidate
+                next_db = (next_repo / ".docgraph" / "docgraph.db").resolve()
+        try:
+            summary = await run_in_threadpool(index_repo, next_repo, db_path=next_db)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Indexing failed: {exc}") from exc
+
+        resolved_repo = next_repo
+        resolved_db = next_db
         summary_dict = asdict(summary)
         _record_activity(
             resolved_db,
@@ -2478,7 +2052,7 @@ def create_app(
             ai_suggestion=f"Indexed {summary.topics_count} topics and {summary.maps_count} maps",
             details=summary_dict,
         )
-        return {"indexed": True, "repo_path": str(target_dir), **summary_dict}
+        return {"indexed": True, "repo_path": str(resolved_repo), **summary_dict}
 
     def _config_target(filename: str, *, for_write: bool = False) -> Path:
         repo_cfg = resolved_repo / "config" / filename
@@ -2580,267 +2154,6 @@ def create_app(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
         return {"saved": True, "settings": data, "config_path": str(target)}
-
-    def _resolve_repo_for_id(repo_id_val: int | str = 1) -> tuple[int, Path, Path]:
-        try:
-            numeric_id = int(repo_id_val)
-        except (TypeError, ValueError):
-            numeric_id = 1
-        if numeric_id <= 1:
-            return (max(1, numeric_id), resolved_repo, resolved_db)
-        reg = _get_federation_registry()
-        repos = reg.list_repos()
-        idx = numeric_id - 1
-        if 0 <= idx < len(repos):
-            entry = repos[idx]
-            rpath = entry.resolved_path()
-            return (numeric_id, rpath, rpath / ".docgraph" / "docgraph.db")
-        return (numeric_id, resolved_repo, resolved_db)
-
-    @app.post("/api/ditaval/parse")
-    async def post_ditaval_parse(request: Request) -> JSONResponse:
-        try:
-            payload = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-
-        repo_id, target_repo, _ = _resolve_repo_for_id(payload.get("repo_id", 1))
-        raw_fp = str(payload.get("file_path") or "").strip()
-        if not raw_fp:
-            raise HTTPException(status_code=400, detail="'file_path' is required.")
-
-        root_resolved = target_repo.resolve()
-        candidate = Path(raw_fp)
-        target = (candidate if candidate.is_absolute() else (root_resolved / candidate)).resolve()
-        if not target.is_relative_to(root_resolved):
-            raise HTTPException(status_code=403, detail="Path escapes repository root.")
-        if not target.is_file():
-            raise HTTPException(status_code=404, detail=f"DITAVAL file not found: '{raw_fp}'")
-
-        rel_fp = target.relative_to(root_resolved).as_posix()
-        try:
-            parsed = parse_ditaval(
-                target,
-                repo_path=root_resolved,
-                name=str(payload.get("name") or "").strip() or None,
-            )
-        except DitavalParseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        parsed.file_path = rel_fp
-        saved = DitavalStore(resolved_db).save_profile(repo_id, parsed)
-        return JSONResponse(
-            status_code=200,
-            content={
-                "profile_id": saved.id,
-                "id": saved.id,
-                "repo_id": saved.repo_id,
-                "name": saved.name,
-                "file_path": saved.file_path,
-                "conditions": saved.conditions,
-                "rules": [r.to_dict() for r in saved.rules],
-            },
-        )
-
-    @app.get("/api/ditaval/profiles")
-    def get_ditaval_profiles(repo_id: int = Query(default=1)) -> list[dict[str, Any]]:
-        profiles = DitavalStore(resolved_db).list_profiles(repo_id=repo_id)
-        return [
-            {
-                "id": p.id,
-                "name": p.name,
-                "file_path": p.file_path,
-                "conditions": p.conditions,
-            }
-            for p in profiles
-        ]
-
-    @app.post("/api/taxonomy/validate")
-    async def post_taxonomy_validate(request: Request) -> JSONResponse:
-        repo_id_raw: int | str = 1
-        try:
-            payload = await request.json()
-            if isinstance(payload, dict) and payload.get("repo_id") is not None:
-                repo_id_raw = payload["repo_id"]
-        except Exception:
-            pass
-        repo_id, target_repo, _ = _resolve_repo_for_id(repo_id_raw)
-        report = validate_taxonomy(
-            target_repo,
-            db_path=resolved_db,
-            repo_id=repo_id,
-        )
-        return JSONResponse(status_code=200, content=report.to_dict())
-
-    def _resolve_diff_asset_path(raw_path: str, base_repo: Path) -> Path:
-        raw = str(raw_path or "").strip()
-        if not raw:
-            raise HTTPException(status_code=400, detail="File path is required.")
-        cand = Path(raw)
-        if cand.is_absolute():
-            return cand.resolve()
-        resolved_base = base_repo.resolve()
-        target = (resolved_base / cand).resolve()
-        if not target.is_relative_to(resolved_base):
-            raise HTTPException(status_code=403, detail="Path escapes repository root.")
-        return target
-
-    # --- Visual Diff endpoints ---
-    @app.post("/api/diff/baseline")
-    async def post_diff_baseline(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-        repo_id, target_repo, _ = _resolve_repo_for_id(payload.get("repo_id", 1))
-        topic_id = str(payload.get("topic_id") or "").strip()
-        if not topic_id:
-            raise HTTPException(status_code=400, detail="'topic_id' is required.")
-        viewport = format_viewport(payload.get("viewport") or "1280x800")
-
-        image_raw = payload.get("image_path")
-        html_raw = payload.get("html_path")
-        if image_raw:
-            img_path = _resolve_diff_asset_path(str(image_raw), target_repo)
-            if not img_path.is_file():
-                raise HTTPException(status_code=404, detail=f"Baseline image not found: '{image_raw}'")
-        elif html_raw:
-            html_path = _resolve_diff_asset_path(str(html_raw), target_repo)
-            out_png = resolved_repo / ".docgraph" / "baselines" / f"{topic_id}_{viewport}.png"
-            try:
-                img_path = render_html_to_png(html_path, out_png, viewport=viewport)
-            except RendererNotAvailable as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except FileNotFoundError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-        else:
-            raise HTTPException(status_code=400, detail="'image_path' or 'html_path' is required.")
-
-        saved = save_baseline(
-            resolved_db,
-            repo_id=repo_id,
-            topic_id=topic_id,
-            viewport=viewport,
-            image_path=str(img_path),
-        )
-        return JSONResponse(status_code=200, content={"baseline": saved, **saved})
-
-    @app.get("/api/diff/baselines")
-    def get_diff_baselines(
-        repo_id: int | None = Query(default=None),
-        topic_id: str | None = Query(default=None),
-    ) -> dict[str, Any]:
-        return {
-            "baselines": list_baselines(
-                resolved_db,
-                repo_id=repo_id,
-                topic_id=topic_id,
-            )
-        }
-
-    @app.post("/api/diff/compare")
-    async def post_diff_compare(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-        repo_id, target_repo, _ = _resolve_repo_for_id(payload.get("repo_id", 1))
-        topic_id = str(payload.get("topic_id") or "").strip()
-        if not topic_id:
-            raise HTTPException(status_code=400, detail="'topic_id' is required.")
-        viewport = format_viewport(payload.get("viewport") or "1280x800")
-        threshold = float(payload.get("threshold", 0.1))
-
-        baseline = get_baseline(
-            resolved_db,
-            repo_id=repo_id,
-            topic_id=topic_id,
-            viewport=viewport,
-        )
-        if baseline is None:
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "passed": False,
-                    "error": "no_baseline",
-                    "repo_id": repo_id,
-                    "topic_id": topic_id,
-                    "viewport": viewport,
-                    "diff_score": None,
-                    "diff_pixels": 0,
-                    "diff_image_path": "",
-                },
-            )
-
-        current_raw = payload.get("current_path") or payload.get("image_path")
-        html_raw = payload.get("html_path")
-        if current_raw:
-            curr_path = _resolve_diff_asset_path(str(current_raw), target_repo)
-            if not curr_path.is_file():
-                raise HTTPException(status_code=404, detail=f"Current image not found: '{current_raw}'")
-        elif html_raw:
-            html_path = _resolve_diff_asset_path(str(html_raw), target_repo)
-            out_png = resolved_repo / ".docgraph" / "diffs" / f"{topic_id}_{viewport}_current.png"
-            try:
-                curr_path = render_html_to_png(html_path, out_png, viewport=viewport)
-            except RendererNotAvailable as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            except FileNotFoundError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-        else:
-            raise HTTPException(status_code=400, detail="'current_path' or 'html_path' is required.")
-
-        diff_out = resolved_repo / ".docgraph" / "diffs" / f"{topic_id}_{viewport}_diff.png"
-        cmp_res = compare_images(
-            baseline["image_path"],
-            curr_path,
-            threshold=threshold,
-            diff_image_path=diff_out,
-        )
-        saved = record_diff_result(
-            resolved_db,
-            repo_id=repo_id,
-            topic_id=topic_id,
-            viewport=viewport,
-            baseline_id=int(baseline["id"]),
-            current_path=str(curr_path),
-            diff_image_path=cmp_res["diff_image_path"],
-            diff_score=cmp_res["diff_score"],
-            diff_pixels=cmp_res["diff_pixels"],
-            total_pixels=cmp_res["total_pixels"],
-            threshold=cmp_res["threshold"],
-            passed=cmp_res["passed"],
-        )
-        return JSONResponse(status_code=200, content=saved)
-
-    @app.get("/api/diff/results")
-    def get_diff_results(
-        repo_id: int | None = Query(default=None),
-        topic_id: str | None = Query(default=None),
-        limit: int = Query(default=50, ge=1, le=500),
-    ) -> dict[str, Any]:
-        return {
-            "results": list_diff_results(
-                resolved_db,
-                repo_id=repo_id,
-                topic_id=topic_id,
-                limit=limit,
-            )
-        }
-
-    @app.post("/api/diff/approve")
-    async def post_diff_approve(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict) or payload.get("diff_id") is None:
-            raise HTTPException(status_code=400, detail="'diff_id' is required.")
-        approved = approve_diff(
-            resolved_db,
-            diff_id=int(payload["diff_id"]),
-            approved_by=str(payload.get("actor") or payload.get("approved_by") or "human"),
-        )
-        if approved is None:
-            raise HTTPException(status_code=404, detail=f"Visual diff {payload['diff_id']} not found.")
-        return JSONResponse(status_code=200, content=approved)
 
     # --- Auto-Fix endpoints ---
     @app.post("/api/autofix/preview")
@@ -2944,135 +2257,6 @@ def create_app(
             "history": list_autofix_history(resolved_db, repo_id=repo_id, limit=limit)
         }
 
-    # --- Collab endpoints ---
-    @app.post("/api/collab/comments")
-    async def post_collab_comment(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-        try:
-            created = add_comment(
-                resolved_db,
-                topic_id=str(payload.get("topic_id") or ""),
-                author=str(payload.get("author") or ""),
-                body=str(payload.get("body") or ""),
-                anchor=str(payload.get("anchor") or ""),
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return JSONResponse(status_code=200, content=created)
-
-    @app.get("/api/collab/comments")
-    def get_collab_comments(
-        topic_id: str | None = Query(default=None),
-        include_resolved: bool = Query(default=True),
-    ) -> dict[str, Any]:
-        return {
-            "comments": list_comments(
-                resolved_db,
-                topic_id=topic_id,
-                include_resolved=include_resolved,
-            )
-        }
-
-    @app.post("/api/collab/comments/resolve")
-    async def post_collab_comment_resolve(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict) or payload.get("comment_id") is None:
-            raise HTTPException(status_code=400, detail="'comment_id' is required.")
-        resolved = resolve_comment(
-            resolved_db,
-            comment_id=int(payload["comment_id"]),
-            resolved_by=str(payload.get("resolved_by") or payload.get("actor") or "human"),
-        )
-        if resolved is None:
-            raise HTTPException(status_code=404, detail=f"Comment {payload['comment_id']} not found.")
-        return JSONResponse(status_code=200, content=resolved)
-
-    @app.get("/api/collab/presence")
-    def get_collab_presence(
-        topic_id: str | None = Query(default=None),
-        user: str | None = Query(default=None),
-        status: str = Query(default="viewing"),
-    ) -> dict[str, Any]:
-        if topic_id and user:
-            set_presence(topic_id, user, status=status)
-        return {"presence": get_presence(topic_id=topic_id)}
-
-    @app.post("/api/collab/lock")
-    async def post_collab_lock(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-        try:
-            res = acquire_lock(
-                resolved_db,
-                topic_id=str(payload.get("topic_id") or ""),
-                user=str(payload.get("user") or ""),
-                ttl_seconds=int(payload.get("ttl_seconds", 900)),
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if not res["acquired"]:
-            return JSONResponse(status_code=409, content=res)
-        return JSONResponse(status_code=200, content=res)
-
-    @app.post("/api/collab/unlock")
-    async def post_collab_unlock(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            raise HTTPException(status_code=400, detail="JSON body must be an object.")
-        topic_id = str(payload.get("topic_id") or "").strip()
-        if not topic_id:
-            raise HTTPException(status_code=400, detail="'topic_id' is required.")
-        res = release_lock(
-            resolved_db,
-            topic_id=topic_id,
-            user=str(payload.get("user") or "") or None,
-        )
-        if not res["released"] and res.get("reason") == "owned_by_another_user":
-            return JSONResponse(status_code=403, content=res)
-        return JSONResponse(status_code=200, content=res)
-
-    # --- Atomic TXN endpoints ---
-    @app.post("/api/txn/ingest")
-    async def post_txn_ingest(request: Request) -> JSONResponse:
-        files: list[str] | None = None
-        try:
-            payload = await request.json()
-            if isinstance(payload, dict) and payload.get("files") is not None:
-                files = [str(f) for f in payload["files"]]
-        except Exception:
-            pass
-        res = atomic_ingest(resolved_repo, resolved_db, files=files)
-        status_code = 200 if res.get("committed") else 400
-        return JSONResponse(status_code=status_code, content=res)
-
-    @app.post("/api/txn/snapshot")
-    async def post_txn_snapshot(request: Request) -> JSONResponse:
-        label = ""
-        repo_id = 1
-        try:
-            payload = await request.json()
-            if isinstance(payload, dict):
-                label = str(payload.get("label") or "")
-                repo_id = int(payload.get("repo_id", 1))
-        except Exception:
-            pass
-        snap = create_snapshot(resolved_db, repo_id=repo_id, label=label)
-        return JSONResponse(status_code=200, content=snap)
-
-    @app.post("/api/txn/restore")
-    async def post_txn_restore(request: Request) -> JSONResponse:
-        payload = await request.json()
-        if not isinstance(payload, dict) or payload.get("snapshot_id") is None:
-            raise HTTPException(status_code=400, detail="'snapshot_id' is required.")
-        try:
-            res = restore_snapshot(resolved_db, snapshot_id=int(payload["snapshot_id"]))
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return JSONResponse(status_code=200, content=res)
-
     # --- GraphRAG endpoints ---
     @app.post("/api/rag/index")
     async def post_rag_index(request: Request) -> JSONResponse:
@@ -3151,6 +2335,709 @@ def create_app(
             readability_min=readability_min,
         )
         return {"suggestions": items, "count": len(items)}
+
+    # --- Guardrails endpoints ---
+    @app.get("/api/guardrails")
+    async def get_guardrails_endpoint() -> dict[str, Any]:
+        rules = load_guardrail_rules(resolved_repo)
+        audit = load_guardrail_audit(resolved_repo)
+        if audit is None:
+            audit = await run_in_threadpool(scan_repo_guardrails, resolved_repo, rules)
+        llm_cfg = _load_active_llm_config()
+        provider_val = llm_cfg.provider.value if hasattr(llm_cfg.provider, "value") else str(llm_cfg.provider)
+        return {
+            "rules": rules,
+            "audit": audit,
+            "provider": provider_val,
+        }
+
+    @app.post("/api/guardrails/save-audit")
+    async def post_guardrails_save_audit(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("rules"), list):
+            raise HTTPException(status_code=400, detail="Request body must contain a 'rules' list.")
+        try:
+            saved_rules = save_guardrail_rules(resolved_repo, payload["rules"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        audit = await run_in_threadpool(scan_repo_guardrails, resolved_repo, saved_rules)
+        actor = str(payload.get("actor") or "human")
+        _record_activity(
+            resolved_db,
+            action="Policy Updated",
+            change_id="GUARDRAILS",
+            actor=actor,
+            approved=True,
+            ai_suggestion=(
+                f"Guardrail ruleset saved ({len(saved_rules)} rules) and audited "
+                f"{audit['topics_scanned']} topics: gate={audit['pr_gate_status']} "
+                f"({audit['block_count']} block, {audit['warn_count']} warn)"
+            ),
+            details={
+                "rules_total": len(saved_rules),
+                "topics_scanned": audit["topics_scanned"],
+                "block_count": audit["block_count"],
+                "warn_count": audit["warn_count"],
+                "pr_gate_status": audit["pr_gate_status"],
+            },
+        )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "saved": True,
+                "rules": saved_rules,
+                "audit": audit,
+                "pr_gate_status": audit["pr_gate_status"],
+            },
+        )
+
+    @app.post("/api/guardrails/extract")
+    async def post_guardrails_extract(request: Request) -> JSONResponse:
+        llm_cfg = _load_active_llm_config()
+        provider_val = llm_cfg.provider.value if hasattr(llm_cfg.provider, "value") else str(llm_cfg.provider)
+        if provider_val in {"rule_based", "rule-based", "rule-based-offline"}:
+            raise HTTPException(
+                status_code=400,
+                detail="Styleguide extraction is disabled when Settings.provider is 'rule-based-offline'.",
+            )
+
+        content_type = (request.headers.get("content-type") or "").lower()
+        filename = "styleguide.md"
+        raw_bytes: bytes = b""
+
+        if "multipart/form-data" in content_type:
+            raw_ct = request.headers.get("content-type") or ""
+            raw_body = await request.body()
+            msg = BytesParser(policy=email_default_policy).parsebytes(
+                f"Content-Type: {raw_ct}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + raw_body
+            )
+            found_part = None
+            for part in msg.iter_parts():
+                if part.get_param("name", header="content-disposition") == "file":
+                    found_part = part
+                    break
+            if found_part is None:
+                raise HTTPException(status_code=400, detail="Missing 'file' upload in multipart form.")
+            filename = found_part.get_filename() or filename
+            payload_bytes = found_part.get_payload(decode=True)
+            if payload_bytes is None:
+                text_payload = found_part.get_content()
+                raw_bytes = text_payload.encode("utf-8") if isinstance(text_payload, str) else bytes(text_payload)
+            else:
+                raw_bytes = payload_bytes
+        else:
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid request body: {exc}") from exc
+            if not isinstance(body, dict) or "content" not in body:
+                raise HTTPException(status_code=400, detail="Request must be multipart file upload or JSON with 'content'.")
+            filename = str(body.get("filename") or filename)
+            raw_bytes = str(body.get("content") or "").encode("utf-8")
+
+        ext = Path(filename).suffix.lower()
+        if ext not in {".pdf", ".md"}:
+            raise HTTPException(status_code=400, detail="Only .pdf and .md styleguide files are supported.")
+
+        decoded_text = raw_bytes.decode("utf-8", errors="ignore")
+        if ext == ".pdf":
+            # Extract printable text segments from PDF stream if uncompressed/text-bearing.
+            printable = re.findall(r"[A-Za-z0-9`'\".:,;/_\- ]{6,}", decoded_text)
+            if printable:
+                decoded_text = "\n".join(printable)
+
+        extracted = await run_in_threadpool(extract_rules_from_styleguide_text, decoded_text, filename)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "rules": extracted,
+                "source_file": filename,
+                "provider": provider_val,
+                "requires_approval": True,
+            },
+        )
+
+    # --- v4 In-Editor AI ---
+    @app.post("/api/editor/ai")
+    async def post_editor_ai(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        action = str(payload.get("action") or "").strip().lower()
+        content = str(payload.get("content") or "")
+        if not action:
+            raise HTTPException(status_code=400, detail="'action' is required (draft|rewrite|from_code|review).")
+        cfg = _load_active_llm_config()
+        try:
+            res = await run_in_threadpool(
+                run_editor_ai,
+                action,
+                content,
+                file_path=str(payload.get("file_path") or ""),
+                code_diff=str(payload.get("code_diff") or ""),
+                instructions=str(payload.get("instructions") or ""),
+                llm_config=cfg,
+                db_path=resolved_db,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=res)
+
+    # --- v4 Self-Updating Automations ---
+    @app.get("/api/automations")
+    def get_automations(
+        enabled_only: bool = Query(default=False),
+        trigger_type: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        store = AutomationStore(resolved_db)
+        items = store.list_automations(
+            enabled_only=enabled_only,
+            trigger_type=trigger_type or None,
+        )
+        return {"automations": [a.model_dump(mode="json") for a in items], "total": len(items)}
+
+    @app.post("/api/automations")
+    async def post_automation(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        store = AutomationStore(resolved_db)
+        try:
+            created = store.create_automation(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(status_code=201, content=created.model_dump(mode="json"))
+
+    @app.get("/api/automations/runs")
+    def get_automation_runs(
+        automation_id: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        store = AutomationStore(resolved_db)
+        runs = store.list_runs(
+            automation_id=automation_id or None,
+            status=status or None,
+            limit=limit,
+        )
+        return {"runs": [r.model_dump(mode="json") for r in runs], "total": len(runs)}
+
+    @app.post("/api/automations/runs/{run_id}/approve")
+    async def post_automation_run_approve(run_id: str, request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        if payload.get("approval") is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Human approval required (approval=true) to approve an automation run.",
+            )
+        actor = str(payload.get("actor") or "human").strip() or "human"
+        try:
+            updated = await run_in_threadpool(
+                approve_automation_run,
+                run_id,
+                resolved_repo,
+                resolved_db,
+                approval=True,
+                actor=actor,
+            )
+        except AutomationApprovalRequiredError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _record_activity(
+            resolved_db,
+            action="automation_approve",
+            change_id=run_id,
+            actor=actor,
+            approved=True,
+            ai_suggestion=updated.summary_reason,
+            details={"automation_id": updated.automation_id, "target_files": updated.target_files},
+        )
+        return JSONResponse(status_code=200, content=updated.model_dump(mode="json"))
+
+    @app.post("/api/automations/runs/{run_id}/reject")
+    async def post_automation_run_reject(run_id: str, request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        actor = str(payload.get("actor") or "human").strip() or "human"
+        reason = str(payload.get("reason") or "").strip()
+        try:
+            updated = reject_automation_run(
+                run_id,
+                resolved_db,
+                actor=actor,
+                reason=reason,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=updated.model_dump(mode="json"))
+
+    @app.delete("/api/automations/{automation_id}")
+    def delete_automation(automation_id: str) -> dict[str, Any]:
+        store = AutomationStore(resolved_db)
+        deleted = store.delete_automation(automation_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Automation not found: '{automation_id}'")
+        return {"deleted": True, "id": automation_id}
+
+    @app.post("/api/automations/{automation_id}/run")
+    async def post_automation_run(automation_id: str, request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        cfg = _load_active_llm_config()
+        try:
+            run_res = await run_in_threadpool(
+                execute_automation,
+                automation_id,
+                resolved_repo,
+                resolved_db,
+                diff_text=str(payload.get("diff_text") or payload.get("diff") or ""),
+                tickets=payload.get("tickets") if isinstance(payload.get("tickets"), list) else None,
+                pr_payload=payload.get("pr_payload") if isinstance(payload.get("pr_payload"), dict) else None,
+                llm_config=cfg,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(status_code=200, content=run_res.model_dump(mode="json"))
+
+    # --- v4 Feedback & Analytics ---
+    def _ensure_v4_feedback_and_views(conn: sqlite3.Connection) -> None:
+        with conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    node_key TEXT NOT NULL DEFAULT '',
+                    file_path TEXT NOT NULL,
+                    version TEXT NOT NULL DEFAULT '',
+                    helpful INTEGER NOT NULL,
+                    comment TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'in-docs',
+                    ticket_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS page_views (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    file_path TEXT NOT NULL,
+                    product TEXT NOT NULL DEFAULT '',
+                    version TEXT NOT NULL DEFAULT '',
+                    viewed_at TEXT NOT NULL
+                );
+                """
+            )
+
+    @app.post("/api/feedback")
+    async def post_feedback(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        file_path = str(payload.get("file_path") or "").strip()
+        if not file_path:
+            raise HTTPException(status_code=400, detail="'file_path' is required.")
+        raw_helpful = payload.get("helpful")
+        if raw_helpful is None:
+            raise HTTPException(status_code=400, detail="'helpful' boolean is required.")
+        helpful_int = 1 if bool(raw_helpful) else 0
+        ts = datetime.now(timezone.utc).isoformat()
+        resolved_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
+        try:
+            _ensure_v4_feedback_and_views(conn)
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO feedback (
+                        node_key, file_path, version, helpful, comment,
+                        source, ticket_id, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(payload.get("node_key") or ""),
+                        file_path,
+                        str(payload.get("version") or ""),
+                        helpful_int,
+                        str(payload.get("comment") or ""),
+                        str(payload.get("source") or "in-docs"),
+                        str(payload.get("ticket_id") or ""),
+                        str(payload.get("status") or "open"),
+                        ts,
+                    ),
+                )
+                fid = int(cur.lastrowid)
+        finally:
+            conn.close()
+        return JSONResponse(
+            status_code=201,
+            content={
+                "id": fid,
+                "node_key": str(payload.get("node_key") or ""),
+                "file_path": file_path,
+                "version": str(payload.get("version") or ""),
+                "helpful": bool(helpful_int),
+                "comment": str(payload.get("comment") or ""),
+                "source": str(payload.get("source") or "in-docs"),
+                "ticket_id": str(payload.get("ticket_id") or ""),
+                "status": str(payload.get("status") or "open"),
+                "created_at": ts,
+            },
+        )
+
+    @app.get("/api/feedback")
+    def get_feedback(
+        status: str | None = Query(default=None),
+        helpful: bool | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        if not resolved_db.exists():
+            return {"feedback": [], "total": 0}
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None and status.strip():
+            clauses.append("status = ?")
+            params.append(status.strip())
+        if helpful is not None:
+            clauses.append("helpful = ?")
+            params.append(1 if helpful else 0)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            _ensure_v4_feedback_and_views(conn)
+            rows = conn.execute(
+                f"SELECT * FROM feedback {where} ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
+            items = [{**dict(r), "helpful": bool(r["helpful"])} for r in rows]
+            return {"feedback": items, "total": len(items)}
+        finally:
+            conn.close()
+
+    @app.post("/api/analytics/view")
+    async def post_analytics_view(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        file_path = str(payload.get("file_path") or "").strip()
+        if not file_path:
+            raise HTTPException(status_code=400, detail="'file_path' is required.")
+        ts = datetime.now(timezone.utc).isoformat()
+        resolved_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
+        try:
+            _ensure_v4_feedback_and_views(conn)
+            with conn:
+                cur = conn.execute(
+                    "INSERT INTO page_views (file_path, product, version, viewed_at) VALUES (?, ?, ?, ?)",
+                    (
+                        file_path,
+                        str(payload.get("product") or ""),
+                        str(payload.get("version") or ""),
+                        ts,
+                    ),
+                )
+                vid = int(cur.lastrowid)
+        finally:
+            conn.close()
+        return JSONResponse(status_code=201, content={"id": vid, "file_path": file_path, "viewed_at": ts})
+
+    @app.get("/api/analytics/insights")
+    def get_analytics_insights(limit: int = Query(default=20, ge=1, le=200)) -> dict[str, Any]:
+        top_pages: list[dict[str, Any]] = []
+        total_views = 0
+        helpful_count = 0
+        unhelpful_count = 0
+        if resolved_db.exists():
+            conn = sqlite3.connect(str(resolved_db), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            try:
+                _ensure_v4_feedback_and_views(conn)
+                total_views = int(conn.execute("SELECT COUNT(*) FROM page_views").fetchone()[0])
+                vrows = conn.execute(
+                    """
+                    SELECT file_path, COUNT(*) AS views
+                    FROM page_views
+                    GROUP BY file_path
+                    ORDER BY views DESC, file_path ASC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                top_pages = [{"file_path": str(r["file_path"]), "views": int(r["views"])} for r in vrows]
+                frows = conn.execute(
+                    "SELECT helpful, COUNT(*) AS cnt FROM feedback GROUP BY helpful"
+                ).fetchall()
+                for fr in frows:
+                    if int(fr["helpful"]) == 1:
+                        helpful_count = int(fr["cnt"])
+                    else:
+                        unhelpful_count = int(fr["cnt"])
+            finally:
+                conn.close()
+        gaps = rag_list_ask_gaps(resolved_db, limit=limit)
+        total_fb = helpful_count + unhelpful_count
+        return {
+            "total_views": total_views,
+            "top_pages": top_pages,
+            "feedback": {
+                "helpful": helpful_count,
+                "unhelpful": unhelpful_count,
+                "total": total_fb,
+                "helpful_rate": round(helpful_count / total_fb, 4) if total_fb > 0 else None,
+            },
+            "content_gaps": gaps,
+            "content_gaps_count": len(gaps),
+        }
+
+    # --- v4 Cited Ask AI & Content Gaps ---
+    @app.post("/api/ask")
+    async def post_ask(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        query = str(payload.get("query") or payload.get("q") or "").strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="'query' is required.")
+        res = await run_in_threadpool(
+            rag_ask_with_logging,
+            query,
+            resolved_db,
+            product=payload.get("product"),
+            version=payload.get("version"),
+            audience=payload.get("audience"),
+            top_k=int(payload.get("top_k", 5)),
+        )
+        return JSONResponse(status_code=200, content=res)
+
+    @app.get("/api/ask/gaps")
+    def get_ask_gaps(limit: int = Query(default=50, ge=1, le=500)) -> dict[str, Any]:
+        gaps = rag_list_ask_gaps(resolved_db, limit=limit)
+        return {"gaps": gaps, "count": len(gaps)}
+
+    # --- v4 AI Access (llms.txt & llms-full.txt) ---
+    @app.get("/api/llms.txt", response_class=PlainTextResponse)
+    def get_llms_txt(
+        product: str | None = Query(default=None),
+        version: str | None = Query(default=None),
+    ) -> PlainTextResponse:
+        txt = generate_llms_txt(
+            resolved_repo,
+            resolved_db,
+            product=product or None,
+            version=version or None,
+        )
+        return PlainTextResponse(content=txt, media_type="text/plain; charset=utf-8")
+
+    @app.get("/api/llms-full.txt", response_class=PlainTextResponse)
+    def get_llms_full_txt(
+        product: str | None = Query(default=None),
+        version: str | None = Query(default=None),
+    ) -> PlainTextResponse:
+        txt = generate_llms_full_txt(
+            resolved_repo,
+            resolved_db,
+            product=product or None,
+            version=version or None,
+        )
+        return PlainTextResponse(content=txt, media_type="text/plain; charset=utf-8")
+
+    @app.post("/api/ai-access/generate")
+    async def post_ai_access_generate(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        product = payload.get("product") or None
+        version = payload.get("version") or None
+        llms_txt = await run_in_threadpool(
+            generate_llms_txt, resolved_repo, resolved_db, product=product, version=version
+        )
+        llms_full = await run_in_threadpool(
+            generate_llms_full_txt, resolved_repo, resolved_db, product=product, version=version
+        )
+        written_files: list[str] = []
+        if payload.get("write_files") is True:
+            (resolved_repo / "llms.txt").write_text(llms_txt, encoding="utf-8")
+            (resolved_repo / "llms-full.txt").write_text(llms_full, encoding="utf-8")
+            written_files = ["llms.txt", "llms-full.txt"]
+        return JSONResponse(
+            status_code=200,
+            content={
+                "llms_txt": llms_txt,
+                "llms_full_txt": llms_full,
+                "llms_txt_bytes": len(llms_txt.encode("utf-8")),
+                "llms_full_txt_bytes": len(llms_full.encode("utf-8")),
+                "written_files": written_files,
+            },
+        )
+
+    # --- v4 Agent Readiness ---
+    @app.get("/api/readiness")
+    def get_readiness() -> dict[str, Any]:
+        latest = get_latest_readiness(resolved_db)
+        if latest is not None:
+            return latest
+        return compute_agent_readiness(resolved_repo, resolved_db, persist=False)
+
+    @app.post("/api/readiness/compute")
+    async def post_readiness_compute(request: Request) -> JSONResponse:
+        persist = True
+        try:
+            payload = await request.json()
+            if isinstance(payload, dict) and "persist" in payload:
+                persist = bool(payload["persist"])
+        except Exception:
+            pass
+        report = await run_in_threadpool(
+            compute_agent_readiness,
+            resolved_repo,
+            resolved_db,
+            persist=persist,
+        )
+        return JSONResponse(status_code=200, content=report)
+
+    # --- v4 OpenAPI Import, Docs Generation & SSRF-guarded Playground ---
+    @app.get("/api/openapi/specs")
+    def get_openapi_specs() -> dict[str, Any]:
+        specs = list_openapi_specs(resolved_db)
+        return {"specs": specs, "total": len(specs)}
+
+    @app.post("/api/openapi/import")
+    async def post_openapi_import(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        spec_text = payload.get("spec_text") if payload.get("spec_text") is not None else payload.get("spec")
+        if spec_text is None:
+            raise HTTPException(status_code=400, detail="'spec_text' (or 'spec') is required.")
+        if isinstance(spec_text, dict):
+            raw_spec = json.dumps(spec_text, indent=2)
+            spec_format = "json"
+        else:
+            raw_spec = str(spec_text)
+            spec_format = str(payload.get("spec_format") or payload.get("format") or "").strip().lower()
+            if not spec_format:
+                spec_format = "json" if raw_spec.lstrip().startswith("{") else "yaml"
+        try:
+            parsed = parse_openapi_spec(raw_spec, spec_format=spec_format)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        saved = save_openapi_spec(resolved_db, parsed, raw_spec, spec_format=spec_format)
+        return JSONResponse(status_code=201, content=saved)
+
+    @app.post("/api/openapi/specs/{spec_id}/generate")
+    async def post_openapi_generate(spec_id: str, request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        if payload.get("approval") is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Human approval required (approval=true) to generate docs from OpenAPI.",
+            )
+        record = get_openapi_spec(resolved_db, spec_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"OpenAPI spec '{spec_id}' not found.")
+        output_dir = str(payload.get("output_dir") or "api-docs").strip()
+        fmt = str(payload.get("format") or payload.get("fmt") or "dita").strip().lower()
+        try:
+            res = generate_docs_from_openapi(
+                record["parsed"],
+                output_dir,
+                repo_path=resolved_repo,
+                fmt=fmt,
+                approval=True,
+            )
+        except ApprovalRequiredError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_openapi_generated_files(resolved_db, spec_id, res["generated_files"])
+        _record_activity(
+            resolved_db,
+            action="openapi_generate_docs",
+            change_id=str(spec_id),
+            actor=str(payload.get("actor") or "human"),
+            approved=True,
+            ai_suggestion=f"Generated {len(res['generated_files'])} {fmt} file(s) from {record['title']}",
+            details=res,
+        )
+        return JSONResponse(status_code=200, content=res)
+
+    @app.post("/api/openapi/try")
+    async def post_openapi_try(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON body: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        base_url = str(payload.get("base_url") or "").strip()
+        method = str(payload.get("method") or "GET").strip().upper()
+        path = str(payload.get("path") or "/").strip()
+        headers = payload.get("headers") if isinstance(payload.get("headers"), dict) else None
+        body = payload.get("body")
+        try:
+            res = await run_in_threadpool(
+                execute_playground_request,
+                base_url,
+                method,
+                path,
+                headers=headers,
+                body=body,
+            )
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Upstream request failed: {exc}") from exc
+        return JSONResponse(status_code=200, content=res)
 
     app.state.bot_config = load_bot_config(repo_path=resolved_repo)
     app.include_router(create_bot_router(repo_path=resolved_repo, db_path=resolved_db))

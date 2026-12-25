@@ -8,10 +8,9 @@ from typing import Any
 
 from lxml import etree
 
-from docgraph.ditaval.parser import localname, make_secure_xml_parser
 from docgraph.graph.models import normalize_path
 from docgraph.graph.store import GraphStore
-from docgraph.parser.dita_parser import safe_parse_dita_file
+from docgraph.parser.dita_parser import localname, make_secure_xml_parser, safe_parse_dita_file
 from docgraph.parser.models import ParsedTopic
 from docgraph.validator.validator import DitaValidator
 

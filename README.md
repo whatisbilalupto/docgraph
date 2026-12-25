@@ -3,7 +3,15 @@
 [![DocGraph Full Tests](https://github.com/whatisbilalupto/docgraph/actions/workflows/test.yml/badge.svg)](https://github.com/whatisbilalupto/docgraph/actions/workflows/test.yml)
 [![Admin Guide](https://img.shields.io/badge/docs-Admin%20Guide-4f46e5)](https://whatisbilalupto.github.io/docgraph/)
 
-**DocGraph** is an offline-capable, graph-native DITA knowledge graph, impact analyzer, validator, and safe change-governance layer for large technical documentation teams. **DITA-OT remains the publisher**; DocGraph provides the structural understanding, dependency-aware impact classification, human-approved editing, and PR batching layer on top.
+**DocGraph** is an AI-native, offline-capable **Documentation.AI-parity knowledge platform** built on a composite `(file_path + product + version)` DITA XML knowledge graph, incremental git indexing, safe human-approved editing (`approval=true`), and local Ollama / deterministic `rule-based` offline resilience — with an optional **Hybrid Rust Core (`crates/docgraph-core/`)**.
+
+### What's New in v4 (Documentation.AI Transformation)
+- **7-Page Unified Workbench (`dashboard/`)**: Notion-style block editor (`WorkbenchPage.jsx` with slash commands `/callout`, `/codegroup`, `/steps`, `/api`, `/conref`, `/heading`, `/note` and In-Editor AI `Draft` / `Rewrite` / `Generate from code` / `Review`), Knowledge Graph (`GraphPage.jsx`), Automations & Approval Inbox (`AutomationsPage.jsx`), OpenAPI Playground (`PlaygroundPage.jsx`), Insights & Readiness (`InsightsPage.jsx`), Guardrails (`GuardrailsPage.jsx`), and Settings (`SettingsPage.jsx`).
+- **Self-Updating Automations (`docgraph/automations/`)**: Cron schedules, webhook `git diff` → `ChangeIntent` PR drafts, feedback/ticket self-heal drafts, and versioned DITA/MDX changelog generation — every run reports *changed / covered / why* and requires explicit `approval=true` before mutating files.
+- **AI-Native Publishing (`docgraph/ai_access/`)**: Auto-generated `llms.txt` & `llms-full.txt`, **Agent Readiness Score** (0–100 across retrievability, structure, `llms.txt` coverage, link health, and freshness), and OpenAPI YAML/JSON → DITA `<reference>` / MDX importer with SSRF-guarded **Try It** playground.
+- **Cited Ask AI (`POST /api/ask`)**: Version-scoped Q&A with section citations, confidence scoring, low-confidence content-gap logging (`ask_ai_logs`), and persistent `"Was this page helpful?"` feedback drawer (`⌘I`).
+- **Dual MCP Modes (`docgraph mcp --mode reader|authoring`)**: Read-only cited search (`search_docs`, `get_section`) for chatbots vs. authoring tools (`propose_change`, `preview_impact`, `draft_topic`, `validate`) for coding agents.
+- **Hybrid Rust Core (`crates/docgraph-core/`)**: Standalone `docgraph-mcp-rs` crate (`quick-xml`, `rusqlite`, `clap`) for fast streaming DITA scanning, `llms.txt` emission, and read-only Reader MCP with seamless pure-Python fallback.
 
 ---
 

@@ -1,0 +1,139 @@
+name: Product Video & Docs Refresh
+
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: "edge-tts neural voice name"
+        required: false
+        default: "en-US-AriaNeural"
+      publish_release:
+        description: "Attach generated MP4 videos to rolling 'product-media-latest' release"
+        type: boolean
+        required: false
+        default: true
+      open_docs_pr:
+        description: "Open a PR updating docs-site posters, readiness metrics & tour page"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  record-and-refresh-docs:
+    runs-on: ubuntu-latest
+    env:
+      DOCGRAPH_REPO: examples/nimbusx-demo
+      DITA_OT_MOCK: "true"
+      DOCGRAPH_TTS_VOICE: ${{ inputs.voice || 'en-US-AriaNeural' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install system ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Python dependencies + edge-tts
+        run: |
+          pip install -r requirements.txt
+          pip install edge-tts
+
+      - name: Install dashboard dependencies + Playwright Chromium
+        working-directory: ./dashboard
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run build
+
+      - name: Record narrated v4 demo videos & posters
+        run: |
+          python -c "from docgraph.indexer import index_repo; index_repo('examples/nimbusx-demo')"
+          python -c "from docgraph.rag import build_index; build_index('examples/nimbusx-demo', 'examples/nimbusx-demo/.docgraph/docgraph.db')"
+          python -m uvicorn docgraph.api.main:app --port 8000 >"${RUNNER_TEMP}/uvicorn.log" 2>&1 &
+          API_PID=$!
+          (cd dashboard && npx vite preview --port 5173 --strictPort >"${RUNNER_TEMP}/vite.log" 2>&1) &
+          UI_PID=$!
+          trap "kill $API_PID $UI_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/api/health >/dev/null && curl -sf http://localhost:5173 >/dev/null; then
+              echo "Backend & Workbench ready"
+              break
+            fi
+            sleep 1
+          done
+          BASE_URL=http://localhost:5173 OUT_DIR=media/v4 node dashboard/tests/demo/record-v4-demos.mjs
+
+      - name: Synthesize voiceover & mux H.264 MP4s
+        run: python scripts/generate_product_media.py media/v4
+
+      - name: Regenerate llms.txt & Agent Readiness snapshot
+        run: |
+          mkdir -p docs-site/docs/assets/v4
+          cp media/v4/posters/*.png docs-site/docs/assets/v4/
+          cp media/v4/manifest.json docs-site/docs/assets/v4/manifest.json
+          python -c "from docgraph.ai_access import generate_llms_txt; from pathlib import Path; Path('docs-site/docs/assets/v4/llms.txt').write_text(generate_llms_txt('examples/nimbusx-demo', 'examples/nimbusx-demo/.docgraph/docgraph.db'), encoding='utf-8')"
+          docgraph readiness --repo examples/nimbusx-demo --json > docs-site/docs/assets/v4/readiness.json
+
+      - name: Upload voiced MP4 videos & captions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docgraph-v4-product-media
+          path: |
+            media/v4/videos/
+            media/v4/posters/
+            media/v4/manifest.json
+
+      - name: Publish MP4 assets to rolling GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view product-media-latest >/dev/null 2>&1; then
+            gh release create product-media-latest \
+              --title "DocGraph v4 Product Tour Videos (Latest)" \
+              --notes "Automated voiced product demo videos generated from the latest Documentation.AI workbench build." \
+              --latest=false
+          fi
+          gh release upload product-media-latest \
+            media/v4/videos/*.mp4 \
+            media/v4/videos/*.vtt \
+            media/v4/manifest.json \
+            --clobber
+
+      - name: Open human-reviewed PR updating docs-site posters & metrics
+        if: ${{ inputs.open_docs_pr != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="docs/auto-product-media"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add docs-site/docs/assets/v4 docs-site/docs/v4-tour.md
+          if git diff --cached --quiet; then
+            echo "No documentation asset changes to commit."
+            exit 0
+          fi
+          git commit -m "docs: refresh v4 product tour posters, llms.txt & readiness metrics"
+          git push --force origin "$BRANCH"
+          if ! gh pr list --head "$BRANCH" --state open --json number --jq 'length' | grep -q '^1$'; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "docs: refresh v4 product tour posters, readiness & llms.txt" \
+              --body "Automated media & documentation refresh generated by \`product-media.yml\`. MP4 videos with neural voiceover are attached to release \`product-media-latest\` and the workflow artifacts."
+          fi

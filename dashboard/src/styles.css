@@ -2,6 +2,62 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --dg-surface: 19 22 28;            /* #13161C elevated surface */
+  --dg-surface-container: 11 13 17;  /* #0B0D11 canvas base */
+  --dg-surface-hover: 27 32 40;      /* #1B2028 hover */
+  --dg-outline: 38 44 54;            /* #262C36 hairline */
+  --dg-outline-variant: 51 59 72;
+  --dg-on-surface: 241 245 249;      /* #F1F5F9 */
+  --dg-on-surface-muted: 148 163 184;/* #94A3B8 */
+  --dg-on-surface-subtle: 100 116 139;/* #64748B */
+  --dg-primary: 59 130 246;          /* #3B82F6 */
+  --dg-on-primary: 255 255 255;
+  --dg-primary-container: 30 58 138;
+  --dg-on-primary-container: 191 219 254;
+  --dg-active: 34 197 94;            /* #22C55E */
+  --dg-active-bg: 20 83 45;
+  --dg-on-active-bg: 134 239 172;
+  --dg-review: 245 158 11;           /* #F59E0B */
+  --dg-review-bg: 120 53 15;
+  --dg-on-review-bg: 253 230 138;
+  --dg-deprecated: 239 68 68;        /* #EF4444 */
+  --dg-deprecated-bg: 127 29 29;
+  --dg-on-deprecated-bg: 254 202 202;
+  --dg-orphan: 168 85 247;           /* #A855F7 */
+  --dg-archived: 100 116 139;        /* #64748B */
+  --dg-archived-bg: 30 41 59;
+  --dg-on-archived-bg: 203 213 225;
+}
+
+[data-theme="light"] {
+  --dg-surface: 255 255 255;
+  --dg-surface-container: 248 250 252;
+  --dg-surface-hover: 241 245 249;
+  --dg-outline: 226 232 240;
+  --dg-outline-variant: 203 213 225;
+  --dg-on-surface: 15 23 42;
+  --dg-on-surface-muted: 71 85 105;
+  --dg-on-surface-subtle: 100 116 139;
+  --dg-primary: 59 130 246;
+  --dg-on-primary: 255 255 255;
+  --dg-primary-container: 219 234 254;
+  --dg-on-primary-container: 30 64 175;
+  --dg-active: 22 163 74;
+  --dg-active-bg: 220 252 231;
+  --dg-on-active-bg: 22 101 52;
+  --dg-review: 217 119 6;
+  --dg-review-bg: 254 243 199;
+  --dg-on-review-bg: 146 64 14;
+  --dg-deprecated: 220 38 38;
+  --dg-deprecated-bg: 254 226 226;
+  --dg-on-deprecated-bg: 153 27 27;
+  --dg-orphan: 147 51 234;
+  --dg-archived: 100 116 139;
+  --dg-archived-bg: 241 245 249;
+  --dg-on-archived-bg: 71 85 105;
+}
+
 @layer base {
   html,
   body,
@@ -12,8 +68,9 @@
 
   body {
     font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: rgb(var(--dg-surface-container));
+    color: rgb(var(--dg-on-surface));
+    font-size: 13px;
   }
 }
 
@@ -23,9 +80,9 @@
   user-select: none;
 }
 
-.dot-grid-light {
-  background-color: #f8fafc;
-  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+.dot-grid-canvas {
+  background-color: rgb(var(--dg-surface-container));
+  background-image: radial-gradient(rgb(var(--dg-outline)) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -38,7 +95,7 @@
   font-size: 10px;
 }
 
-/* Shared reusable workbench classes (used across refactored SaaS pages) */
+/* Shared reusable workbench classes */
 .dg-card {
   @apply bg-surface border border-outline rounded-md p-4;
 }
@@ -48,19 +105,19 @@
 }
 
 .dg-btn-primary {
-  @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-primary bg-primary text-on-primary text-xs font-medium hover:bg-indigo-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer;
+  @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-primary bg-primary text-on-primary text-xs font-medium hover:brightness-110 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer;
 }
 
 .dg-btn-danger {
-  @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-status-deprecated bg-status-deprecated text-white text-xs font-medium hover:bg-red-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer;
+  @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-status-deprecated bg-status-deprecated text-white text-xs font-medium hover:brightness-110 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer;
 }
 
 .dg-input {
-  @apply w-full px-2.5 py-1.5 rounded border border-outline bg-surface text-on-surface text-xs placeholder:text-on-surface-subtle focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary;
+  @apply w-full px-2.5 py-1.5 rounded border border-outline bg-surface-container text-on-surface text-xs placeholder:text-on-surface-subtle focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary;
 }
 
 .dg-select {
-  @apply px-2.5 py-1.5 rounded border border-outline bg-surface text-on-surface text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary;
+  @apply px-2.5 py-1.5 rounded border border-outline bg-surface-container text-on-surface text-xs focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary;
 }
 
 .dg-badge {

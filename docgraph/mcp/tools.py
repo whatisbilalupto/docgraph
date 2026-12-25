@@ -5,8 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 import posixpath
 import re
+import sqlite3
 import tempfile
 from typing import Any
+
+from lxml import etree
 
 from docgraph.editor import apply_change as editor_apply_change
 from docgraph.graph import EdgeType, GraphStore, normalize_path
@@ -20,9 +23,11 @@ from docgraph.intent import (
     parse_change_yaml,
     parse_jira_ticket,
 )
+from docgraph.parser.dita_parser import localname, make_secure_xml_parser
 from docgraph.placement import ApprovalRequiredError
 from docgraph.placement import find_orphans as placement_find_orphans
 from docgraph.placement import suggest_placement as placement_suggest_placement
+from docgraph.validator import validate_repo
 
 _VALID_DIRECTIONS = frozenset({"both", "out", "outgoing", "in", "incoming"})
 _DEPRECATED_STATUSES = frozenset({"deprecated", "obsolete", "retired", "eol"})
@@ -645,7 +650,678 @@ def apply_change(
     return result.to_dict()
 
 
-TOOL_DEFINITIONS: list[dict[str, Any]] = [
+# ---------------------------------------------------------------------------
+# v4 Dual MCP: Reader & Authoring tools
+# ---------------------------------------------------------------------------
+
+_ALLOWED_DRAFT_TOPIC_TYPES = frozenset({"topic", "concept", "task", "reference"})
+_BODY_TAG_BY_TYPE = {
+    "topic": "body",
+    "concept": "conbody",
+    "task": "taskbody",
+    "reference": "refbody",
+}
+_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _safe_resolve_repo_file(repo: Path, file_path: str) -> tuple[Path, str]:
+    """Resolve a relative path strictly inside `repo`, blocking traversal with ValueError."""
+    raw = str(file_path or "").strip()
+    if not raw:
+        raise ValueError("file_path must be a non-empty relative path.")
+    if "\x00" in raw:
+        raise ValueError("Invalid file_path containing null byte.")
+    normalized_raw = raw.replace("\\", "/")
+    if normalized_raw.startswith("/") or _DRIVE_PREFIX_RE.match(normalized_raw):
+        candidate = Path(raw).resolve()
+    else:
+        parts = [p for p in normalized_raw.split("/") if p]
+        if any(p == ".." for p in parts):
+            raise ValueError(f"Path traversal blocked for '{file_path}'.")
+        candidate = (repo / normalized_raw).resolve()
+
+    repo_resolved = repo.resolve()
+    try:
+        rel = candidate.relative_to(repo_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Path '{file_path}' escapes repository root.") from exc
+    return candidate, rel.as_posix()
+
+
+def _fallback_search_docs(
+    db_path: Path,
+    query: str,
+    *,
+    product: str | None = None,
+    version: str | None = None,
+    top_k: int = 5,
+) -> list[dict[str, Any]]:
+    """Direct SQLite search fallback against rag_chunks or topics tables."""
+    terms = [t.strip().lower() for t in re.findall(r"[A-Za-z0-9_.-]+", query) if len(t.strip()) >= 2]
+    if not terms:
+        terms = [query.strip().lower()] if query.strip() else []
+    if not terms:
+        return []
+
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+            ).fetchall()
+        }
+        results: list[dict[str, Any]] = []
+        if "rag_chunks" in tables:
+            like_clauses = " OR ".join("(LOWER(title) LIKE ? OR LOWER(body) LIKE ?)" for _ in terms)
+            params: list[Any] = []
+            for t in terms:
+                pat = f"%{t}%"
+                params.extend([pat, pat])
+            rows = conn.execute(
+                f"SELECT node_key, topic_id, file_path, product, version, status, title, body "
+                f"FROM rag_chunks WHERE ({like_clauses}) LIMIT ?",
+                (*params, max(20, int(top_k) * 5)),
+            ).fetchall()
+            for r in rows:
+                d = dict(r)
+                if not _matches_scope(d, product=product, version=version):
+                    continue
+                hay = f"{d.get('title', '')} {d.get('body', '')}".lower()
+                score = sum(1 for t in terms if t in hay)
+                results.append(
+                    {
+                        "node_key": str(d.get("node_key") or ""),
+                        "topic_id": str(d.get("topic_id") or ""),
+                        "file_path": str(d.get("file_path") or ""),
+                        "title": str(d.get("title") or ""),
+                        "product": str(d.get("product") or ""),
+                        "version": str(d.get("version") or ""),
+                        "snippet": str(d.get("body") or "")[:300],
+                        "score": score,
+                    }
+                )
+        elif "topics" in tables:
+            like_clauses = " OR ".join(
+                "(LOWER(title) LIKE ? OR LOWER(file_path) LIKE ? OR LOWER(id) LIKE ?)"
+                for _ in terms
+            )
+            params = []
+            for t in terms:
+                pat = f"%{t}%"
+                params.extend([pat, pat, pat])
+            rows = conn.execute(
+                f"SELECT node_key, id, title, file_path, product, version, status "
+                f"FROM topics WHERE ({like_clauses}) LIMIT ?",
+                (*params, max(20, int(top_k) * 5)),
+            ).fetchall()
+            for r in rows:
+                d = dict(r)
+                if not _matches_scope(d, product=product, version=version):
+                    continue
+                hay = f"{d.get('title', '')} {d.get('file_path', '')} {d.get('id', '')}".lower()
+                score = sum(1 for t in terms if t in hay)
+                results.append(
+                    {
+                        "node_key": str(d.get("node_key") or ""),
+                        "topic_id": str(d.get("id") or ""),
+                        "file_path": str(d.get("file_path") or ""),
+                        "title": str(d.get("title") or ""),
+                        "product": str(d.get("product") or ""),
+                        "version": str(d.get("version") or ""),
+                        "snippet": str(d.get("title") or ""),
+                        "score": score,
+                    }
+                )
+        results.sort(key=lambda item: (-int(item.get("score", 0)), item.get("file_path", "")))
+        return results[: max(1, int(top_k))]
+    finally:
+        conn.close()
+
+
+def search_docs(
+    query: str,
+    repo_path: Path | str = ".",
+    db_path: Path | str | None = None,
+    product: str | None = None,
+    version: str | None = None,
+    top_k: int = 5,
+) -> dict[str, Any]:
+    """Read-only documentation search across GraphRAG index or indexed topics."""
+    q = str(query or "").strip()
+    if not q:
+        raise ValueError("Missing required argument: 'query'.")
+    if top_k < 1:
+        raise ValueError("top_k must be >= 1")
+
+    repo = _resolve_repo_path(repo_path)
+    resolved_db = _resolve_db_path(repo, db_path, must_exist=True)
+
+    results: list[dict[str, Any]] = []
+    used_rag = False
+    try:
+        from docgraph.rag.retriever import retrieve as rag_retrieve
+
+        rag_hits = rag_retrieve(
+            q,
+            resolved_db,
+            top_k=top_k,
+            product=product,
+            version=version,
+        )
+        if rag_hits:
+            used_rag = True
+            for item in rag_hits:
+                results.append(
+                    {
+                        "node_key": str(item.get("node_key") or ""),
+                        "topic_id": str(item.get("topic_id") or ""),
+                        "file_path": str(item.get("file_path") or ""),
+                        "title": str(item.get("title") or ""),
+                        "product": str(item.get("product") or ""),
+                        "version": str(item.get("version") or ""),
+                        "snippet": str(item.get("body") or "")[:300],
+                        "neighbors": item.get("neighbors", []),
+                    }
+                )
+    except ImportError:
+        used_rag = False
+
+    if not results:
+        results = _fallback_search_docs(
+            resolved_db,
+            q,
+            product=product,
+            version=version,
+            top_k=top_k,
+        )
+
+    return {
+        "query": q,
+        "product": product,
+        "version": version,
+        "top_k": top_k,
+        "total": len(results),
+        "backend": "rag" if used_rag else "graph_store",
+        "results": results,
+    }
+
+
+def _extract_xml_section(root: etree._Element, section: str) -> tuple[str, str, bool]:
+    """Extract title and prose content from a DITA XML document or matching section."""
+    doc_title = ""
+    for child in root:
+        if isinstance(child.tag, str) and localname(child) == "title":
+            doc_title = " ".join("".join(child.itertext()).split())
+            break
+
+    target = section.strip()
+    if not target:
+        parts: list[str] = []
+        for el in root:
+            if isinstance(el.tag, str) and localname(el) not in {"prolog", "titlealts"}:
+                txt = " ".join("".join(el.itertext()).split())
+                if txt:
+                    parts.append(txt)
+        return doc_title, "\n\n".join(parts), True
+
+    target_lower = target.lower()
+    # 1. Exact id match
+    for el in root.iter():
+        if not isinstance(el.tag, str):
+            continue
+        el_id = (el.attrib.get("id") or "").strip()
+        if el_id and el_id.lower() == target_lower:
+            sec_title = doc_title
+            for child in el:
+                if isinstance(child.tag, str) and localname(child) == "title":
+                    sec_title = " ".join("".join(child.itertext()).split())
+                    break
+            txt = " ".join("".join(el.itertext()).split())
+            return sec_title, txt, True
+
+    # 2. Section/topic title substring match
+    for el in root.iter():
+        if not isinstance(el.tag, str):
+            continue
+        if localname(el) in {"section", "topic", "concept", "task", "reference"}:
+            for child in el:
+                if isinstance(child.tag, str) and localname(child) == "title":
+                    t_text = " ".join("".join(child.itertext()).split())
+                    if target_lower in t_text.lower():
+                        txt = " ".join("".join(el.itertext()).split())
+                        return t_text, txt, True
+
+    return doc_title, "", False
+
+
+def _extract_markdown_section(text: str, section: str) -> tuple[str, str, bool]:
+    """Extract a heading section from Markdown/text content."""
+    lines = text.splitlines()
+    doc_title = ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            doc_title = stripped.lstrip("#").strip()
+            break
+
+    target = section.strip().lower()
+    if not target:
+        return doc_title, text.strip(), True
+
+    capturing = False
+    capture_level = 0
+    captured_title = ""
+    buf: list[str] = []
+    for line in lines:
+        m = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+        if m:
+            level = len(m.group(1))
+            heading = m.group(2).strip()
+            if capturing and level <= capture_level:
+                break
+            if not capturing and target in heading.lower():
+                capturing = True
+                capture_level = level
+                captured_title = heading
+                buf.append(line)
+                continue
+        if capturing:
+            buf.append(line)
+
+    if capturing:
+        return captured_title, "\n".join(buf).strip(), True
+    return doc_title, "", False
+
+
+def get_section(
+    file_path: str,
+    section: str = "",
+    repo_path: Path | str = ".",
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Read-only retrieval of a document or named section (blocks path traversal)."""
+    _ = db_path  # accepted for uniform reader tool signature
+    repo = _resolve_repo_path(repo_path)
+    full_path, norm_rel = _safe_resolve_repo_file(repo, file_path)
+    if not full_path.exists() or not full_path.is_file():
+        raise FileNotFoundError(f"Document not found: '{norm_rel}'")
+
+    suffix = full_path.suffix.lower()
+    if suffix in {".dita", ".ditamap", ".xml"}:
+        raw = full_path.read_bytes()
+        try:
+            root = etree.fromstring(raw, parser=make_secure_xml_parser())
+        except (etree.XMLSyntaxError, ValueError) as exc:
+            raise ValueError(f"Failed to parse XML '{norm_rel}': {exc}") from exc
+        title, content, found = _extract_xml_section(root, section)
+    else:
+        raw_text = full_path.read_text(encoding="utf-8", errors="replace")
+        title, content, found = _extract_markdown_section(raw_text, section)
+
+    return {
+        "file_path": norm_rel,
+        "section": section,
+        "title": title,
+        "content": content,
+        "found": found,
+    }
+
+
+def preview_impact(
+    change: str | Path | dict[str, Any] | None = None,
+    repo_path: Path | str = ".",
+    db_path: Path | str | None = None,
+    is_jira: bool = False,
+    *,
+    change_file: str | Path | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Authoring tool: preview impact of a change without mutating files."""
+    return find_impacted_topics(
+        change=change,
+        repo_path=repo_path,
+        db_path=db_path,
+        is_jira=is_jira,
+        change_file=change_file,
+    )
+
+
+def propose_change(
+    change: str | Path | dict[str, Any] | None = None,
+    repo_path: Path | str = ".",
+    db_path: Path | str | None = None,
+    is_jira: bool = False,
+    *,
+    change_file: str | Path | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Authoring tool: compute impact and a dry-run patch proposal (never writes files)."""
+    change_input = change if change is not None else change_file
+    if change_input is None:
+        raise ValueError("Missing required argument: 'change' (or 'change_file').")
+    repo = _resolve_repo_path(repo_path)
+    intent = _parse_change_input(change_input, repo, is_jira=is_jira)
+    resolved_db = _resolve_db_path(repo, db_path, must_exist=True)
+
+    with GraphStore(resolved_db) as store:
+        report = analyze_impact(store, intent, repo_path=repo)
+
+    proposal: dict[str, Any] | None = None
+    note = ""
+    try:
+        dry_res = editor_apply_change(
+            repo_path=repo,
+            intent=intent,
+            report=report,
+            dry_run=True,
+            create_pr=False,
+        )
+        proposal = dry_res.to_dict()
+    except NotImplementedError as exc:
+        note = str(exc)
+
+    return {
+        "approval_required": True,
+        "applied": False,
+        "impact": report.to_dict(),
+        "proposal": proposal,
+        "note": note,
+    }
+
+
+def draft_topic(
+    title: str,
+    topic_id: str = "",
+    topic_type: str = "concept",
+    shortdesc: str = "",
+    body: str = "",
+    product: str = "",
+    version: str = "",
+    audience: str = "developer",
+    repo_path: Path | str = ".",
+    output_path: str | None = None,
+    write: bool = False,
+    approval: bool = False,
+) -> dict[str, Any]:
+    """Authoring tool: draft a well-formed DITA topic (writes only with write=True and approval=True)."""
+    clean_title = str(title or "").strip()
+    if not clean_title:
+        raise ValueError("Missing required argument: 'title'.")
+    ttype = str(topic_type or "concept").strip().lower()
+    if ttype not in _ALLOWED_DRAFT_TOPIC_TYPES:
+        raise ValueError(
+            f"Invalid topic_type '{topic_type}'. Must be one of: {sorted(_ALLOWED_DRAFT_TOPIC_TYPES)}"
+        )
+
+    eff_id = str(topic_id or "").strip()
+    if not eff_id:
+        eff_id = re.sub(r"[^a-z0-9]+", "_", clean_title.lower()).strip("_") or "draft_topic"
+
+    root = etree.Element(ttype, id=eff_id)
+    title_el = etree.SubElement(root, "title")
+    title_el.text = clean_title
+    if shortdesc.strip():
+        sd_el = etree.SubElement(root, "shortdesc")
+        sd_el.text = shortdesc.strip()
+
+    if product.strip() or version.strip() or audience.strip():
+        prolog_el = etree.SubElement(root, "prolog")
+        meta_el = etree.SubElement(prolog_el, "metadata")
+        if product.strip() or version.strip():
+            prodinfo_el = etree.SubElement(meta_el, "prodinfo")
+            if product.strip():
+                prodname_el = etree.SubElement(prodinfo_el, "prodname")
+                prodname_el.text = product.strip()
+            if version.strip():
+                vrmlist_el = etree.SubElement(prodinfo_el, "vrmlist")
+                etree.SubElement(vrmlist_el, "vrm", version=version.strip())
+        if audience.strip():
+            etree.SubElement(meta_el, "audience", type=audience.strip())
+
+    body_el = etree.SubElement(root, _BODY_TAG_BY_TYPE[ttype])
+    if body.strip():
+        for para in [p.strip() for p in body.strip().splitlines() if p.strip()]:
+            p_el = etree.SubElement(body_el, "p")
+            p_el.text = para
+    else:
+        p_el = etree.SubElement(body_el, "p")
+        p_el.text = "Documentation content pending."
+
+    xml_text = etree.tostring(
+        root,
+        encoding="utf-8",
+        xml_declaration=True,
+        pretty_print=True,
+    ).decode("utf-8")
+
+    written_path: str | None = None
+    if write:
+        if approval is not True:
+            raise ApprovalRequiredError(
+                "Human approval required (approval=True) before writing a drafted topic."
+            )
+        if not output_path:
+            raise ValueError("output_path is required when write=True.")
+        repo = _resolve_repo_path(repo_path)
+        full_path, norm_rel = _safe_resolve_repo_file(repo, output_path)
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text(xml_text, encoding="utf-8")
+        written_path = norm_rel
+
+    return {
+        "topic_id": eff_id,
+        "topic_type": ttype,
+        "title": clean_title,
+        "xml": xml_text,
+        "written": written_path is not None,
+        "output_path": written_path,
+    }
+
+
+def validate(
+    repo_path: Path | str = ".",
+    db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Authoring tool: validate DITA XML, references, and graph consistency."""
+    repo = _resolve_repo_path(repo_path)
+    resolved_db = _resolve_db_path(repo, db_path, must_exist=False)
+    if resolved_db.exists():
+        with GraphStore(resolved_db) as store:
+            report = validate_repo(repo_path=repo, store=store)
+    else:
+        report = validate_repo(repo_path=repo, store=None)
+    return report.to_dict()
+
+
+READER_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "search_docs",
+        "description": "Search indexed documentation topics (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search query text.",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "default": ".",
+                    "description": "Path to the DITA repository directory.",
+                },
+                "db_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional path to the SQLite graph database.",
+                },
+                "product": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional product filter.",
+                },
+                "version": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional version filter.",
+                },
+                "top_k": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "description": "Maximum number of results to return.",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "get_section",
+        "description": "Read a documentation file or named section strictly inside repo_path (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Relative path to the document inside repo_path.",
+                },
+                "section": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional section id or heading title to extract.",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "default": ".",
+                    "description": "Path to the DITA repository directory.",
+                },
+                "db_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional path to the SQLite graph database.",
+                },
+            },
+            "required": ["file_path"],
+        },
+    },
+]
+
+_NEW_AUTHORING_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "propose_change",
+        "description": "Compute impact and a dry-run patch proposal without modifying repository files.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change": {
+                    "type": ["string", "object"],
+                    "description": "Change YAML/JSON file path, inline YAML/JSON string, or change dict.",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "default": ".",
+                    "description": "Path to the DITA repository directory.",
+                },
+                "db_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional path to the SQLite graph database.",
+                },
+                "is_jira": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Parse change input as a Jira ticket payload.",
+                },
+            },
+            "required": ["change"],
+        },
+    },
+    {
+        "name": "preview_impact",
+        "description": "Preview documentation impact across DITA topics, maps, xrefs, keydefs, and conrefs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "change": {
+                    "type": ["string", "object"],
+                    "description": "Change YAML/JSON file path, inline YAML/JSON string, or change dict.",
+                },
+                "repo_path": {
+                    "type": "string",
+                    "default": ".",
+                    "description": "Path to the DITA repository directory.",
+                },
+                "db_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional path to the SQLite graph database.",
+                },
+                "is_jira": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Parse change input as a Jira ticket payload.",
+                },
+            },
+            "required": ["change"],
+        },
+    },
+    {
+        "name": "draft_topic",
+        "description": "Draft a well-formed DITA topic XML document (writes only with write=True and approval=True).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Topic title."},
+                "topic_id": {"type": "string", "default": "", "description": "Optional DITA topic id."},
+                "topic_type": {
+                    "type": "string",
+                    "enum": ["topic", "concept", "task", "reference"],
+                    "default": "concept",
+                    "description": "DITA root element type.",
+                },
+                "shortdesc": {"type": "string", "default": "", "description": "Short description."},
+                "body": {"type": "string", "default": "", "description": "Plain-text body paragraphs."},
+                "product": {"type": "string", "default": "", "description": "Product metadata."},
+                "version": {"type": "string", "default": "", "description": "Version metadata."},
+                "audience": {"type": "string", "default": "developer", "description": "Audience type."},
+                "repo_path": {"type": "string", "default": ".", "description": "Repository root path."},
+                "output_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Relative path under repo_path when write=True.",
+                },
+                "write": {"type": "boolean", "default": False, "description": "Write draft to disk."},
+                "approval": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Explicit human approval required when write=True.",
+                },
+            },
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "validate",
+        "description": "Validate DITA XML syntax, links, keyrefs, and conrefs in a repository.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo_path": {
+                    "type": "string",
+                    "default": ".",
+                    "description": "Path to the DITA repository directory.",
+                },
+                "db_path": {
+                    "type": ["string", "null"],
+                    "default": None,
+                    "description": "Optional path to the SQLite graph database.",
+                },
+            },
+            "required": [],
+        },
+    },
+]
+
+_LEGACY_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "find_impacted_topics",
         "description": (
@@ -872,7 +1548,26 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
+AUTHORING_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    *_LEGACY_TOOL_DEFINITIONS,
+    *_NEW_AUTHORING_TOOL_DEFINITIONS,
+]
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = AUTHORING_TOOL_DEFINITIONS
+
+_READER_TOOL_NAMES: frozenset[str] = frozenset(t["name"] for t in READER_TOOL_DEFINITIONS)
+_ALL_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    *READER_TOOL_DEFINITIONS,
+    *AUTHORING_TOOL_DEFINITIONS,
+]
+
 _TOOL_REGISTRY: dict[str, Any] = {
+    "search_docs": search_docs,
+    "get_section": get_section,
+    "propose_change": propose_change,
+    "preview_impact": preview_impact,
+    "draft_topic": draft_topic,
+    "validate": validate,
     "find_impacted_topics": find_impacted_topics,
     "get_topic_graph": get_topic_graph,
     "get_replacement": get_replacement,
@@ -882,12 +1577,14 @@ _TOOL_REGISTRY: dict[str, Any] = {
 }
 
 _TOOL_SCHEMAS_BY_NAME: dict[str, dict[str, Any]] = {
-    tool["name"]: tool["inputSchema"] for tool in TOOL_DEFINITIONS
+    tool["name"]: tool["inputSchema"] for tool in _ALL_TOOL_DEFINITIONS
 }
 
 
 _ARG_ALIASES: dict[str, dict[str, str]] = {
     "find_impacted_topics": {"change_file": "change"},
+    "preview_impact": {"change_file": "change"},
+    "propose_change": {"change_file": "change"},
     "apply_change": {"change_file": "change"},
     "get_topic_graph": {"topic": "topic_id"},
 }

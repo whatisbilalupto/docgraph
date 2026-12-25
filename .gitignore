@@ -34,7 +34,7 @@ video-scripts-plan.md
 scripts/capture_media.py
 scripts/produce_videos.py
 scripts/scripts/
-docs/
+/docs/
 V2_DEMO.md
 MIGRATION_V1_TO_V2.md
 V2_ROADMAP.md

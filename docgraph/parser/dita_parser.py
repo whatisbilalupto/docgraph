@@ -30,8 +30,8 @@ class DitaParseError(Exception):
     """Raised when a DITA XML file cannot be read or parsed."""
 
 
-def _make_secure_parser() -> etree.XMLParser:
-    """Create a hardened lxml XMLParser that blocks external entities and network access."""
+def make_secure_xml_parser() -> etree.XMLParser:
+    """Create a hardened lxml parser blocking external entities and network access."""
     return etree.XMLParser(
         resolve_entities=False,
         no_network=True,
@@ -40,9 +40,13 @@ def _make_secure_parser() -> etree.XMLParser:
     )
 
 
-def _localname(element: etree._Element) -> str:
+def localname(element: etree._Element) -> str:
     """Return the local tag name without any XML namespace prefix."""
     return etree.QName(element.tag).localname
+
+
+_make_secure_parser = make_secure_xml_parser
+_localname = localname
 
 
 def _element_text(element: etree._Element | None) -> str:

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { apiGet, apiPostJson } from "../api.js";
+import { apiGet, apiPostJson, docgraphClient } from "../api.js";
+import { useDocGraph } from "../store/DocGraphContext.jsx";
 
 const DEFAULT_CHANGE_YAML = `change_id: CHG-DEPRECATE-V2
 type: deprecate
@@ -32,16 +33,35 @@ export default function ChangesPage({ onOpenTopic, onNavigate }) {
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
 
+  const { stagedChangeYaml, openXmlDiff } = useDocGraph();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [guardrailAudit, setGuardrailAudit] = useState(null);
+  const [activeBatchIdx, setActiveBatchIdx] = useState(0);
+
+  useEffect(() => {
+    if (stagedChangeYaml) {
+      setYamlText(stagedChangeYaml);
+      setNewChangeOpen(true);
+    }
+  }, [stagedChangeYaml]);
+
+  useEffect(() => {
+    docgraphClient
+      .getGuardrails()
+      .then((res) => {
+        if (res?.audit) setGuardrailAudit(res.audit);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     apiGet("/changes/presets")
       .then((res) => {
         const list = res.presets || [];
         setPresets(list);
-        if (list[0]?.yaml) setYamlText(list[0].yaml);
+        if (list[0]?.yaml && !stagedChangeYaml) setYamlText(list[0].yaml);
       })
       .catch(() => {});
   }, []);
@@ -235,6 +255,35 @@ export default function ChangesPage({ onOpenTopic, onNavigate }) {
           </button>
         </div>
       </div>
+
+      {guardrailAudit && (
+        <div
+          data-testid="changes-pr-gate-banner"
+          className={`px-3 py-2 rounded border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            guardrailAudit.pr_gate_status === "blocked"
+              ? "border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg"
+              : "border-outline bg-surface-container text-on-surface"
+          }`}
+        >
+          <span>
+            PR Gate:{" "}
+            <strong className="font-mono uppercase">
+              {guardrailAudit.pr_gate_status || "passed"}
+            </strong>{" "}
+            · {guardrailAudit.block_count ?? 0} block · {guardrailAudit.warn_count ?? 0} warn across{" "}
+            {guardrailAudit.topics_scanned ?? 0} topics
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate("ReviewPage")}
+              className="underline font-medium"
+            >
+              Open Guardrails
+            </button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="px-3 py-2 rounded border border-status-deprecated/40 bg-status-deprecated-bg text-on-status-deprecated-bg text-xs">
@@ -486,6 +535,93 @@ export default function ChangesPage({ onOpenTopic, onNavigate }) {
               </pre>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Sticky Bottom PR Governance Bar */}
+      <div className="sticky bottom-0 z-20 dg-card flex flex-wrap items-center justify-between gap-3 bg-surface/95 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-subtle">
+            PR Batches
+          </span>
+          {(() => {
+            const total = Math.max(1, fileCount);
+            const batchCount = Math.max(1, Math.ceil(total / 50));
+            return Array.from({ length: batchCount }, (_, i) => {
+              const sz = i === batchCount - 1 ? total - i * 50 : 50;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setActiveBatchIdx(i)}
+                  className={`px-2 py-0.5 rounded font-mono text-[11px] border ${
+                    activeBatchIdx === i
+                      ? "border-primary bg-primary-container/40 text-primary"
+                      : "border-outline text-on-surface-muted"
+                  }`}
+                >
+                  part-{i + 1}/{batchCount} [{sz} files]
+                </button>
+              );
+            });
+          })()}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-mono">
+            {[
+              { label: "Style", cats: ["terminology", "branding", "styleguide", "style"] },
+              { label: "A11y", cats: ["accessibility", "a11y", "completeness"] },
+              { label: "Inclusive", cats: ["inclusive-language", "inclusiveness", "security"] },
+            ].map(({ label, cats }) => {
+              const findings = guardrailAudit?.findings || [];
+              const hasBlock = findings.some(
+                (f) => f.severity === "block" && cats.includes(f.category)
+              );
+              const hasWarn = findings.some(
+                (f) => f.severity === "warn" && cats.includes(f.category)
+              );
+              const badgeClass = hasBlock
+                ? "bg-status-deprecated-bg text-on-status-deprecated-bg"
+                : hasWarn
+                ? "bg-status-review-bg text-on-status-review-bg"
+                : "bg-status-active-bg text-on-status-active-bg";
+              return (
+                <span key={label} className={`dg-badge ${badgeClass}`}>
+                  {label}
+                </span>
+              );
+            })}
+          </div>
+          {guardrailAudit?.pr_gate_status === "blocked" && (
+            <button
+              type="button"
+              onClick={() => onNavigate && onNavigate("GuardrailsPage")}
+              className="text-[11px] text-status-deprecated hover:underline"
+            >
+              Resolve blocking guardrail issues before applying
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              openXmlDiff({
+                changeId: activeChangeId,
+                filePath: impactedItems[0]?.file_path || "topics/install-guide/install_prerequisites.dita",
+              })
+            }
+            className="dg-btn"
+          >
+            Preview PR
+          </button>
+          <button
+            type="button"
+            disabled={loading || guardrailAudit?.pr_gate_status === "blocked"}
+            onClick={handleApproveAndApply}
+            className="dg-btn-primary"
+          >
+            Approve &amp; Apply
+          </button>
         </div>
       </div>
     </div>
